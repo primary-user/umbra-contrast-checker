@@ -87,6 +87,7 @@
 
     var state = {
         payload: null,
+        readError: '',              // why the last read failed, when it did
         // Which run of a mixed text frame is being graded: { index }, or null.
         textRun: null,
         signature: '',
@@ -592,6 +593,17 @@
         return C.toHex(layer.rgb);
     }
 
+    // A read that failed, in words a designer can act on. Empty when none did.
+    function readErrorText(error) {
+        if (!error) return '';
+        if (/did not respond in time/i.test(error)) {
+            return 'Illustrator took too long to read this. Select the text and its background together, ' +
+                   'or eyedrop the colors.';
+        }
+        if (/No document/i.test(error)) return 'Open a document to check its colors.';
+        return 'Couldn’t read this selection. ' + error;
+    }
+
     function renderAll() {
         var p = state.payload;
         var hasSelection = !!(p && p.ok);
@@ -599,7 +611,7 @@
         if (!hasSelection && !state.pickFg && !state.pickBg) {
             setRatio('·');
             el('ratio').className = 'ratio';
-            setText('ratio-note', 'Select artwork on the artboard');
+            setText('ratio-note', readErrorText(state.readError) || 'Select artwork on the artboard');
             paintMatrix(null);
             paintSwatch('swatch-fg', 'hex-fg', null);
             paintSwatch('swatch-bg', 'hex-bg', null);
@@ -872,7 +884,7 @@
         if (mixed) notes.push(mixed);
 
         if (p.foreground && p.foreground.runsPartial && !state.pickFg) {
-            notes.push('This text has more styles than the panel reads at once, so some parts were not checked.');
+            notes.push('This text was checked at sample points, so some parts were not read.');
         }
 
         var f = p.foreground;
@@ -886,7 +898,10 @@
         // Gradients and patterns are handled earlier by showBlank(); by the time
         // we get here both colours are readable or sampled.
         if (!p.background && !state.pickBg) {
-            notes.push('Nothing found behind this, measured against white paper.');
+            notes.push(p.searchTimedOut
+                ? 'The search for what is behind this stopped early on a busy file, so it is measured against ' +
+                  'white paper. Select the text and its background together, or eyedrop the background.'
+                : 'Nothing found behind this, measured against white paper.');
         }
 
         if (notes.length) {
@@ -3056,16 +3071,31 @@
 
     function nowMs() { return new Date().getTime(); }
 
+    /*
+      HOW LONG ILLUSTRATOR TAKES TO ANSWER, AND WHAT THAT MEANS FOR US.
+
+      Every poll and every re-read runs on Illustrator's main thread, and on a
+      heavy file a read that takes milliseconds here can take a second there.
+      The fixed cadence made the panel the busiest thing in the application:
+      a 700 ms poll that itself took 600 ms, and a 2.5 second heartbeat on a
+      read that took a minute. So the gaps stretch with the measured cost,
+      keeping Umbra to a small share of Illustrator's time.
+    */
+    var lastSigMs = 0;
+    var lastReadMs = 0;
+
     function pollDelay() {
-        if (quietPolls >= POLL_REST_AFTER) return POLL_RESTING_MS;
-        if (quietPolls >= POLL_IDLE_AFTER) return POLL_IDLE_MS;
-        return POLL_MS;
+        var base = POLL_MS;
+        if (quietPolls >= POLL_REST_AFTER) base = POLL_RESTING_MS;
+        else if (quietPolls >= POLL_IDLE_AFTER) base = POLL_IDLE_MS;
+        return Math.max(base, lastSigMs * 4);
     }
 
     // Slower again once resting, so a forgotten panel with something selected
     // is not re-reading the document every few seconds all afternoon.
     function beatGap() {
-        return quietPolls >= POLL_REST_AFTER ? HEARTBEAT_MS * 4 : HEARTBEAT_MS;
+        var base = quietPolls >= POLL_REST_AFTER ? HEARTBEAT_MS * 4 : HEARTBEAT_MS;
+        return Math.max(base, lastReadMs * 10);
     }
 
     /*
@@ -3164,7 +3194,9 @@
         */
         if (pollStopped || !panelVisible) { stopPolling(false); return; }
 
+        var sigStarted = nowMs();
         BRIDGE.call('wcagSelectionSignature', [], function (res) {
+            lastSigMs = nowMs() - sigStarted;
             /*
               Schedule the next poll first. Anything below this line that throws
               would otherwise take the whole loop with it, and the panel would
@@ -3286,8 +3318,17 @@
     }
 
     function loadSelection(realChange) {
+        var started = nowMs();
         BRIDGE.call('wcagSelection', [], function (res) {
+            lastReadMs = nowMs() - started;
             if (!res.ok) {
+                /*
+                  Say why. Every failure used to land here and show "Select
+                  artwork on the artboard", including a read that timed out on a
+                  heavy file with the text plainly selected, which looked like
+                  the panel ignoring the selection.
+                */
+                state.readError = res.empty ? '' : String(res.error || 'Unknown error');
                 state.payload = null;
                 clearSampleState(realChange);
                 renderAll();
@@ -3295,6 +3336,7 @@
                 return;
             }
 
+            state.readError = '';
             state.payload = res;
             clearSampleState(realChange);
             renderAll();

@@ -200,6 +200,27 @@ function makeHost() {
             selection: { ok: false, empty: true, error: 'Nothing selected.' }
         },
 
+        // A read that the panel gave up on: the bridge answers this way when
+        // Illustrator does not return inside the time limit.
+        slowRead: {
+            signature: 'slow',
+            selection: { ok: false, error: 'Illustrator did not respond in time.' }
+        },
+
+        // The background search ran out of budget before finding anything.
+        searchTimedOut: {
+            signature: 'timedout',
+            selection: {
+                ok: true, selectionCount: 1, autoBackground: true, searchTimedOut: true,
+                foreground: {
+                    token: 'o1', tokens: ['o1'], label: 'Busy caption', kind: 'solid', rgb: [118, 118, 118],
+                    alpha: 1, blend: 'normal', isText: true, pointSize: 12, sizeClass: 'normal'
+                },
+                background: null,
+                backdrops: []
+            }
+        },
+
         /*
           Black text on #808080, both inside one group at 65% over white paper.
           Illustrator draws the group into a buffer and lays that buffer down
@@ -473,7 +494,7 @@ function makeHost() {
         switch (fnName) {
             case 'wcagPing':
                 return {
-                    ok: true, version: '1.13.0', appVersion: '30.7.0',
+                    ok: true, version: '1.14.0', appVersion: '30.7.0',
                     hasDocument: scenario !== 'nodoc',
                     tempFolder: '/tmp',
                     os: 'Macintosh OS 26.5.2/64'

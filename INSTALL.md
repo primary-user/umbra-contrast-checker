@@ -214,10 +214,22 @@ The signature did not verify. This usually means the `.zxp` for the other
 platform was installed: the macOS file on Windows, or the reverse. Download the
 one for your computer and install it over the top.
 
-**The panel opens but says "no host".**
+**The panel is an empty grey box.**
+
+Illustrator 2026 and later on Apple silicon sometimes leave a panel grey for the rest of the
+session. Adobe's panel engine draws it but never puts it on screen, and other panels do the
+same. Closing and reopening the panel does not clear it. Quit Illustrator completely and open
+it again.
+
+**The panel says "Not connected".**
 
 It loaded but cannot reach Illustrator's scripting engine. Close the panel, quit and reopen
 Illustrator, and open it again. If that does not clear it, reinstall.
+
+**The panel says Illustrator took too long.**
+
+On a very heavy file a read can run past the panel's limit. Select the text and the shape
+behind it together, which skips the search, or eyedrop the colors.
 
 **The panel opens but the ratio stays blank.**
 

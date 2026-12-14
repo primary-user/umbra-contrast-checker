@@ -622,6 +622,47 @@ function fillOf(item) {
 }
 
 // ---------------------------------------------------------------------------
+// Time budgets
+// ---------------------------------------------------------------------------
+
+/*
+  EVERY READ IS PAID FOR ON ILLUSTRATOR'S MAIN THREAD.
+
+  On a real flyer in December 2026 (293 objects, CMYK, Illustrator 30.8 on
+  macOS 27) one property read cost 15 to 35 ms. The read touched every object
+  in the file and every letter of the text, and took 67 seconds; the panel gave
+  up after 20 and showed "Select artwork", and Illustrator stalled on every
+  heartbeat. Measured on that file: the text took 40 seconds, the background
+  search 60.
+
+  So text is sampled once it has more than a handful of runs, the background is
+  looked for straight behind the selection in paint order instead of across
+  the whole document, and each part stops when its budget runs out.
+*/
+function nowMs() { return new Date().getTime(); }
+var TEXT_BUDGET_MS = 400;
+var TEXT_READ_ALL = 24;      // up to this many ranges, every one is read
+var TEXT_SAMPLES = 16;       // past it, this many, spread across the text
+var SEARCH_BUDGET_MS = 1500;
+var STACK_BUDGET_MS = 500;
+
+// `count` indices spread evenly over 0..n-1, first and last always included.
+function spreadIndices(n, count) {
+    var out = [];
+    if (n <= 0) return out;
+    if (n <= count) {
+        for (var i = 0; i < n; i++) out.push(i);
+        return out;
+    }
+    var last = -1;
+    for (var k = 0; k < count; k++) {
+        var at = Math.round(k * (n - 1) / (count - 1));
+        if (at !== last) { out.push(at); last = at; }
+    }
+    return out;
+}
+
+// ---------------------------------------------------------------------------
 // Text runs
 // ---------------------------------------------------------------------------
 
@@ -672,38 +713,61 @@ function textRunList(frame, forWrite) {
     var n = 0;
     try { ranges = frame.textRanges; n = ranges.length; } catch (e) { ranges = null; n = 0; }
 
-    var cap = forWrite ? 20000 : RUN_SCAN_LIMIT;
-    if (ranges && (n > 1 || (n === 1 && !looksMixed(frame))) && n <= cap) {
-        for (var i = 0; i < n; i++) {
-            try { list.push(ranges[i]); } catch (e2) {}
-        }
-        if (list.length) return list;
-    }
+    if (!forWrite) {
+        /*
+          A range is a stretch of identical attributes, ANY attribute, kerning
+          included, so real text often comes back as one range per letter: 273
+          ranges for 273 characters on the flyer that exposed this. Reading
+          every one cost 40 seconds there. Up to a handful are read in full;
+          past that, a spread of them, first and last always, which catches a
+          colour that runs for a word or more.
 
-    if (forWrite) {
-        var chars = null;
-        var c = 0;
-        try { chars = frame.textRange.characters; c = chars.length; } catch (e3) { c = 0; }
-        for (var k = 0; k < c && k < 20000; k++) {
-            try { list.push(chars[k]); } catch (e4) {}
+          Words are not used. Asking for them cost 736 ms before a single
+          colour was read, and each word another 400.
+        */
+        if (ranges && n === 1 && !looksMixed(frame)) {
+            try { list.push(ranges[0]); } catch (e1) {}
+            if (list.length) return list;
         }
+        if (ranges && n > 1) {
+            var picks = spreadIndices(n, n <= TEXT_READ_ALL ? n : TEXT_SAMPLES);
+            for (var p = 0; p < picks.length; p++) {
+                try { list.push(ranges[picks[p]]); } catch (e2) {}
+            }
+            if (picks.length < n) list.sampled = true;
+            if (list.length) return list;
+        }
+        // One range that is visibly mixed: sample its characters instead.
+        var letters = null;
+        var ln = 0;
+        try { letters = frame.textRange.characters; ln = letters.length; } catch (e3) { ln = 0; }
+        if (ln > 0) {
+            var at = spreadIndices(ln, TEXT_SAMPLES);
+            for (var q = 0; q < at.length; q++) {
+                try { list.push(letters[at[q]]); } catch (e4) {}
+            }
+            if (at.length < ln) list.sampled = true;
+            if (list.length) return list;
+        }
+        try { list.push(frame.textRange); } catch (e5) {}
         return list;
     }
 
-    var words = null;
-    var w = 0;
-    try { words = frame.words; w = words.length; } catch (e5) { w = 0; }
-    if (w > 0) {
-        var step = Math.max(1, Math.ceil(w / RUN_SCAN_LIMIT));
-        for (var j = 0; j < w; j += step) {
-            try { list.push(words[j]); } catch (e6) {}
+    if (ranges && (n > 1 || (n === 1 && !looksMixed(frame))) && n <= 20000) {
+        for (var i = 0; i < n; i++) {
+            try { list.push(ranges[i]); } catch (e6) {}
         }
-        // Every word read, or only a sample: the panel has to know which.
-        if (step > 1) list.sampled = true;
         if (list.length) return list;
     }
 
-    try { list.push(frame.textRange); } catch (e7) {}
+    // Writing: every character, so nothing is left in the old colour.
+    var chars = null;
+    var c = 0;
+    try { chars = frame.textRange.characters; c = chars.length; } catch (e7) { c = 0; }
+    for (var k = 0; k < c && k < 20000; k++) {
+        try { list.push(chars[k]); } catch (e8) {}
+    }
+    if (!list.length) { try { list.push(frame.textRange); } catch (e9) {} }
     return list;
 }
 
@@ -726,14 +790,17 @@ function textRuns(frame) {
     var scale = scaleFactorOf(frame);
     if (Math.abs(scale - 1) < 0.005) scale = 1;
 
+    var deadline = nowMs() + TEXT_BUDGET_MS;
     var ranges = textRunList(frame, false);
-    if (ranges.sampled) out.partial = true;
+    out.sampled = !!ranges.sampled;
     var read = {};
     var index = {};
+    var firstStamp = null;
 
     for (var i = 0; i < ranges.length; i++) {
+        // The first range is always read; after that, stop when time is up.
+        if (i > 0 && nowMs() > deadline) { out.partial = true; break; }
         var range = ranges[i];
-        if (isBlankRange(range)) continue;
 
         var attrs;
         try { attrs = range.characterAttributes; } catch (e) { continue; }
@@ -743,6 +810,18 @@ function textRuns(frame) {
         // Converting a CMYK colour is a round trip through the colour engine,
         // so each distinct colour is converted once.
         var stamp = colourValueStamp(colour);
+        /*
+          Spaces and returns are drawn in no colour, and a return carrying a
+          stray colour from an old edit is the commonest false "second colour".
+          Asking every range for its text is a read each, so ask only the ones
+          whose colour would add a run.
+        */
+        if (firstStamp === null) {
+            if (isBlankRange(range)) continue;
+            firstStamp = stamp;
+        } else if (stamp !== firstStamp && isBlankRange(range)) {
+            continue;
+        }
         if (!read.hasOwnProperty(stamp)) read[stamp] = readColour(colour);
         var fill = read[stamp];
 
@@ -1207,7 +1286,7 @@ function holdsCentre(outer, inner) {
 */
 var SWEEP_LIMIT = 4000;
 
-function candidateShapes(doc) {
+function candidateShapes(doc, deadline) {
     var list = [];
     var items;
     try { items = doc.pageItems; } catch (e) { return list; }
@@ -1223,6 +1302,8 @@ function candidateShapes(doc) {
     if (n > SWEEP_LIMIT) n = SWEEP_LIMIT;
 
     for (var i = 0; i < n; i++) {
+        // The fallback sweep is budgeted like everything else.
+        if (deadline && (i & 7) === 0 && nowMs() > deadline) { list.timedOut = true; break; }
         var it;
         try { it = items[i]; } catch (eGet) { continue; }
 
@@ -1586,27 +1667,361 @@ function candidateLabel(candidate) {
     return describe(candidate.item);
 }
 
-// The stack of shapes behind a backdrop, innermost first. The panel composites
-// these to work out what colour is actually being rendered.
-function backdropStack(start, shapes, maxDepth) {
+// ---------------------------------------------------------------------------
+// Behind, in paint order
+// ---------------------------------------------------------------------------
+
+/*
+  LOOK STRAIGHT BEHIND, NOT EVERYWHERE.
+
+  The background is the nearest painted thing behind the text that covers most
+  of it. The old search measured every object in the document first and picked
+  the smallest that covered the text, which on a 293 object flyer meant about
+  2,000 reads and a minute of Illustrator's time.
+
+  A container's pageItems run front to back, and absoluteZOrderPosition falls
+  steadily along them (checked on that flyer: the teal box sat three items
+  behind its text). So: find the text in its container, walk the items behind
+  it, step into groups that overlap it, then out to the container's own
+  container, then the layers below. The first thing that covers the text and
+  has a fill is the background. On the flyer that is a handful of reads.
+
+  The same rules as the old search decide what counts: half the text covered,
+  or its centre held by something at least as large; guides, unfilled paths,
+  hidden art and plain masks never count; only the part of a shape its masks
+  let through is measured. A Draw Inside frame's fill paints under everything
+  the frame holds, so it is met on the way OUT of its group.
+
+  Everything is bounded by a deadline. Running out says so; the caller then
+  reports that the search stopped instead of inventing a background.
+*/
+function makeWalk(target, skipList, deadline) {
+    return { target: target, targetArea: areaOf(target), skip: skipList || [],
+             deadline: deadline, timedOut: false };
+}
+
+function walkExpired(w) {
+    if (w.timedOut) return true;
+    if (nowMs() > w.deadline) { w.timedOut = true; return true; }
+    return false;
+}
+
+// Covers half the target, or holds its centre and is at least as large.
+function coversTarget(w, rect) {
+    if (!rect) return false;
+    if (w.targetArea > 0 && coverageOf(rect, w.target) >= COVER_MIN) return true;
+    return holdsCentre(rect, w.target) && areaOf(rect) >= w.targetArea;
+}
+
+function typeOf(node) {
+    try { return String(node.typename); } catch (e) { return ''; }
+}
+
+/*
+  Where `item` sits in `list`, front first. absoluteZOrderPosition falls from
+  front to back, so a binary search finds it in a few reads; a container of a
+  few hundred items costs eight. Falls back to a scan by identity or uuid.
+*/
+function indexInList(list, n, item) {
+    var az = null;
+    try { az = item.absoluteZOrderPosition; } catch (e) { az = null; }
+    if (isNum(az)) {
+        var lo = 0;
+        var hi = n - 1;
+        var guard = 0;
+        while (lo <= hi && guard < 48) {
+            guard++;
+            var mid = Math.floor((lo + hi) / 2);
+            var maz = null;
+            try { maz = list[mid].absoluteZOrderPosition; } catch (e2) { maz = null; }
+            if (!isNum(maz)) break;
+            if (maz === az) return mid;
+            if (maz > az) lo = mid + 1;
+            else hi = mid - 1;
+        }
+    }
+    var uid = '';
+    try { uid = String(item.uuid || ''); } catch (e3) { uid = ''; }
+    for (var i = 0; i < n && i < 3000; i++) {
+        var it;
+        try { it = list[i]; } catch (e4) { continue; }
+        if (it === item) return i;
+        if (uid) {
+            var other = '';
+            try { other = String(it.uuid || ''); } catch (e5) {}
+            if (other === uid) return i;
+        }
+    }
+    return -1;
+}
+
+// The bounds a container's masks leave visible, from this container outwards.
+// Null means nothing above it clips.
+function maskAbove(container) {
+    var rect = null;
+    var node = container;
+    var hops = 0;
+    while (node && hops < 40) {
+        hops++;
+        var kind = typeOf(node);
+        if (kind !== 'GroupItem') break;
+        var clipped = false;
+        try { clipped = node.clipped === true; } catch (e) {}
+        if (clipped) {
+            var mb = maskBoundsOf(node);
+            if (mb) rect = rect ? rectIntersect(rect, mb) : mb;
+            if (!rect) return [0, 0, 0, 0];   // fully clipped away
+        }
+        try { node = node.parent; } catch (e2) { break; }
+    }
+    return rect;
+}
+
+// One item as a background, or null. Bounds first: most items fail there.
+function walkCandidate(w, it, kind, mask, asFloor) {
+    var b = boundsOf(it);
+    if (!b) return null;
+    var seen = mask ? rectIntersect(b, mask) : b;
+    if (!coversTarget(w, seen)) return null;
+
+    if (kind === 'TextFrame') {
+        var box = textBoxCandidate(it);
+        if (!box) return null;
+        box.visible = seen;
+        if (excluded(box, w.skip)) return null;
+        return resolveCandidate(box) ? box : null;
+    }
+
+    if (kind === 'PathItem') {
+        // A subpath stands for its compound, which is met on its own.
+        var sub = false;
+        try { sub = String(it.parent.typename) === 'CompoundPathItem'; } catch (eP) {}
+        if (sub) return null;
+    }
+
+    var paint = it;
+    if (kind === 'CompoundPathItem') {
+        try { if (it.pathItems.length) paint = it.pathItems[0]; } catch (eLead) {}
+    }
+    var skip = false;
+    try { if (paint.guides) skip = true; } catch (eG) {}
+    if (skip) return null;
+    try { if (paint.filled === false) skip = true; } catch (eF) {}
+    if (skip) return null;
+    if (!asFloor) {
+        // A clipping path is reached as its group's floor, never on its own.
+        try { if (paint.clipping === true) skip = true; } catch (eC) {}
+        if (skip) return null;
+    }
+    try { if (it.hidden === true) skip = true; } catch (eH) {}
+    if (skip) return null;
+
+    var candidate = { item: it, owner: it, bounds: b, area: areaOf(b), visible: seen,
+                      rgb: null, kind: null, resolved: false };
+    if (asFloor) {
+        candidate.clipFill = true;
+        try { candidate.group = it.parent; } catch (eGp) {}
+    }
+    if (excluded(candidate, w.skip)) return null;
+    return resolveCandidate(candidate) ? candidate : null;
+}
+
+// The filled clipping path of a clip group, as the backdrop it paints under the
+// group's contents.
+function clipFloor(w, group, maskOutside) {
+    var cp = clipPathOf(group);
+    if (!cp) return null;
+    return walkCandidate(w, cp, typeOf(cp), maskOutside, true);
+}
+
+// One item behind the target: a shape, or a group to step into.
+function walkVisit(w, it, mask) {
+    if (walkExpired(w)) return null;
+    var kind = typeOf(it);
+    if (kind !== 'GroupItem') return walkCandidate(w, it, kind, mask, false);
+
+    var gb = boundsOf(it);
+    var seen = gb ? (mask ? rectIntersect(gb, mask) : gb) : null;
+    if (!seen || !rectIntersect(seen, w.target)) return null;
+    var hidden = false;
+    try { hidden = it.hidden === true; } catch (eH) {}
+    if (hidden) return null;
+
+    var clipped = false;
+    try { clipped = it.clipped === true; } catch (eC) {}
+    var inner = mask;
+    var floorItem = null;
+    if (clipped) {
+        floorItem = clipPathOf(it);
+        var mb = maskBoundsOf(it);
+        if (mb) inner = mask ? rectIntersect(mask, mb) : mb;
+        if (!inner) return null;
+    }
+
+    var kids;
+    var n = 0;
+    try { kids = it.pageItems; n = kids.length; } catch (eK) { n = 0; }
+    for (var i = 0; i < n; i++) {
+        if (walkExpired(w)) return null;
+        var kid;
+        try { kid = kids[i]; } catch (eKid) { continue; }
+        if (floorItem && kid === floorItem) continue;
+        var isClip = false;
+        try { isClip = clipped && kid.clipping === true; } catch (eIc) {}
+        if (isClip) continue;
+        var found = walkVisit(w, kid, inner);
+        if (found) return found;
+    }
+    return clipped ? clipFloor(w, it, mask) : null;
+}
+
+function layerHidden(layer) {
+    try { if (layer.visible === false) return true; } catch (e) {}
+    try { if (layer.template === true) return true; } catch (e2) {}
+    return false;
+}
+
+// A whole layer behind the target: its items front to back, then its sublayers.
+function walkLayer(w, layer) {
+    if (walkExpired(w) || layerHidden(layer)) return null;
+    var items;
+    var n = 0;
+    try { items = layer.pageItems; n = items.length; } catch (e) { n = 0; }
+    for (var i = 0; i < n; i++) {
+        if (walkExpired(w)) return null;
+        var it;
+        try { it = items[i]; } catch (e2) { continue; }
+        var found = walkVisit(w, it, null);
+        if (found) return found;
+    }
+    var subs;
+    var m = 0;
+    try { subs = layer.layers; m = subs.length; } catch (e3) { m = 0; }
+    for (var j = 0; j < m; j++) {
+        var f2 = walkLayer(w, subs[j]);
+        if (f2) return f2;
+    }
+    return null;
+}
+
+function layerIndex(list, n, layer) {
+    var name = '';
+    try { name = String(layer.name); } catch (e) {}
+    for (var i = 0; i < n; i++) {
+        var it;
+        try { it = list[i]; } catch (e2) { continue; }
+        if (it === layer) return i;
+        try { if (String(it.name) === name) return i; } catch (e3) {}
+    }
+    return -1;
+}
+
+/*
+  The nearest background behind `start`, in paint order.
+
+  Returns { pick, located, timedOut }. `located` is false when `start` could
+  not be found in its own container, and the caller falls back to the old
+  sweep.
+*/
+function walkBehind(start, target, skipList, deadline) {
+    var w = makeWalk(target, skipList, deadline);
+    var node = start;
+    var hops = 0;
+
+    while (node && hops < 40) {
+        hops++;
+        var parent;
+        try { parent = node.parent; } catch (e) { break; }
+        var pkind = typeOf(parent);
+        if (pkind !== 'GroupItem' && pkind !== 'Layer') break;
+
+        var items;
+        var n = 0;
+        try { items = parent.pageItems; n = items.length; } catch (e2) { n = 0; }
+        var at = indexInList(items, n, node);
+        if (at < 0) return { pick: null, located: false, timedOut: false };
+
+        var mask = maskAbove(parent);
+        for (var k = at + 1; k < n; k++) {
+            if (walkExpired(w)) return { pick: null, located: true, timedOut: true };
+            var it;
+            try { it = items[k]; } catch (e3) { continue; }
+            var found = walkVisit(w, it, mask);
+            if (found) return { pick: found, located: true, timedOut: false };
+        }
+
+        if (pkind === 'GroupItem') {
+            var clipped = false;
+            try { clipped = parent.clipped === true; } catch (e4) {}
+            if (clipped) {
+                var floor = clipFloor(w, parent, maskAbove(parent.parent));
+                if (floor) return { pick: floor, located: true, timedOut: false };
+            }
+            node = parent;
+            continue;
+        }
+
+        // A layer: its sublayers, then the layers below it, then outwards.
+        var subs;
+        var m = 0;
+        try { subs = parent.layers; m = subs.length; } catch (e5) { m = 0; }
+        for (var j = 0; j < m; j++) {
+            var fs = walkLayer(w, subs[j]);
+            if (fs) return { pick: fs, located: true, timedOut: false };
+        }
+
+        var layer = parent;
+        var lhops = 0;
+        while (layer && lhops < 20) {
+            lhops++;
+            var holder;
+            try { holder = layer.parent; } catch (e6) { break; }
+            var siblings;
+            var ln = 0;
+            try { siblings = holder.layers; ln = siblings.length; } catch (e7) { ln = 0; }
+            var li = layerIndex(siblings, ln, layer);
+            for (var b = li + 1; li >= 0 && b < ln; b++) {
+                var fl = walkLayer(w, siblings[b]);
+                if (fl) return { pick: fl, located: true, timedOut: false };
+            }
+            if (typeOf(holder) !== 'Layer') break;
+            layer = holder;
+        }
+        return { pick: null, located: true, timedOut: w.timedOut };
+    }
+
+    return { pick: null, located: true, timedOut: w.timedOut };
+}
+
+/*
+  The stack of shapes behind a backdrop, innermost first. The panel composites
+  these to work out what colour is actually being rendered. Only asked for
+  when the backdrop is see-through: what is behind an opaque one cannot show.
+*/
+function backdropStack(start, maxDepth, deadline) {
     var stack = [];
     var skip = [start.item, start.owner];
     var current = start;
 
     for (var d = 0; d < maxDepth; d++) {
-        var found = shapeBehind(current.owner, shapes, skip,
-                                visibleRectOf(current) || current.bounds);
+        if (nowMs() > deadline) break;
+        var from = current.clipFill && current.group ? current.group : current.owner;
+        var res = walkBehind(from, current.visible || current.bounds, skip, deadline);
+        var found = res.pick;
         if (!found) break;
 
         if (!found.rgb) break;   // unreadable backdrop: stop rather than guess
+        var alpha = effectiveAlpha(found.owner);
+        var blend = effectiveBlend(found.owner);
         stack.push({
             rgb: found.rgb,
-            alpha: effectiveAlpha(found.owner),
-            blend: effectiveBlend(found.owner),
+            alpha: alpha,
+            blend: blend,
             token: registerItem(found.item),
             label: candidateLabel(found)
         });
 
+        if (alpha >= 1 && blend === 'normal') break;   // nothing further can show
         skip.push(found.item);
         skip.push(found.owner);
         current = found;
@@ -1826,7 +2241,7 @@ function wcagPing() {
         var doc = activeDoc();
         return toJson({
             ok: true,
-            version: '1.13.0',
+            version: '1.14.0',
             appVersion: (function () { try { return String(app.version); } catch (e) { return '?'; } })(),
             hasDocument: doc !== null,
             // The panel writes its captures here, so it needs a writable path.
@@ -1888,19 +2303,24 @@ function colourStamp(item, depth) {
     try {
         if (isTextItem(item)) {
             /*
-              Every run, not the frame as a whole. Recolouring the third word
-              of a headline left the first character, and so the stamp, as it
-              was, and the panel kept showing the old reading until the slow
-              heartbeat came round. Six runs is enough to notice an edit and
-              cheap enough to do on every poll.
+              More than the first character. Recolouring the third word of a
+              headline left the first character, and so the stamp, as it was,
+              and the panel kept showing the old reading until the slow
+              heartbeat came round.
+
+              First, middle and last, not six in a row. This runs on every
+              poll, and on a real CMYK flyer each range cost 20 ms: six of them
+              made the poll itself a noticeable stall. A recolour anywhere else
+              is picked up by the heartbeat.
             */
             var ranges = null;
             var n = 0;
             try { ranges = item.textRanges; n = ranges.length; } catch (eR) { n = 0; }
             if (n > 0) {
                 var parts = ['t' + n];
-                for (var r = 0; r < n && r < 6; r++) {
-                    try { parts.push(colourValueStamp(ranges[r].characterAttributes.fillColor, depth)); }
+                var at = spreadIndices(n, 3);
+                for (var r = 0; r < at.length; r++) {
+                    try { parts.push(colourValueStamp(ranges[at[r]].characterAttributes.fillColor, depth)); }
                     catch (eS) { parts.push('?'); }
                 }
                 return parts.join('/');
@@ -2216,9 +2636,9 @@ function wcagSelection() {
         if (picked.length) explicitBg = shapeBehind(fgItem, picked, fgSkip);
         if (!explicitBg && largest && largestArea >= areaOf(boundsOf(fgItem))) explicitBg = largest;
 
-        var shapes = candidateShapes(doc);
         var bgCand = explicitBg;
         var autoDetected = false;
+        var searchTimedOut = false;
 
         if (!bgCand) {
             /*
@@ -2227,7 +2647,20 @@ function wcagSelection() {
             */
             var own = isTextItem(fgItem) ? textBoxCandidate(fgItem) : null;
             if (own && resolveCandidate(own)) bgCand = own;
-            if (!bgCand) bgCand = shapeBehind(fgItem, shapes, fgSkip);
+            if (!bgCand) {
+                var deadline = nowMs() + SEARCH_BUDGET_MS;
+                var walk = walkBehind(fgOwner, boundsOf(fgItem), fgSkip, deadline);
+                if (walk.located) {
+                    bgCand = walk.pick;
+                    searchTimedOut = walk.timedOut && !bgCand;
+                } else {
+                    // Could not place the selection in its container: the old
+                    // sweep, on the same budget.
+                    var shapes = candidateShapes(doc, deadline);
+                    bgCand = shapeBehind(fgItem, shapes, fgSkip);
+                    searchTimedOut = !!shapes.timedOut && !bgCand;
+                }
+            }
             if (bgCand) autoDetected = true;
         }
         var bgItem = bgCand ? bgCand.item : null;
@@ -2339,11 +2772,18 @@ function wcagSelection() {
                 runs: (fgRuns && fgRuns.list.length > 1) ? fgRuns.list : null,
                 // Runs painted with a gradient or pattern, which nothing graded.
                 unreadableRuns: fgRuns ? fgRuns.unreadable : 0,
-                // Too many styles to read them all: the verdict covers a sample.
-                runsPartial: fgRuns ? fgRuns.partial : false
+                /*
+                  The verdict covers only part of the text: the read stopped on
+                  its budget, or long text was sampled and the samples already
+                  disagree. Sampled text that agrees everywhere is reported as
+                  one colour.
+                */
+                runsPartial: fgRuns ? (fgRuns.partial || (fgRuns.sampled && fgRuns.list.length > 1)) : false
             },
             background: null,
             backdrops: [],
+            // The background search ran out of time before finding anything.
+            searchTimedOut: searchTimedOut,
             // The containers the two colours have in common. Applied once, to
             // both, after everything inside them has been resolved.
             shared: sharedAppearance(fgChain, bgChain)
@@ -2366,7 +2806,10 @@ function wcagSelection() {
                 blendOverBackground: unsharedBlend(bgChain, fgChain),
                 appearance: bgChain
             };
-            payload.backdrops = backdropStack(bgCand, shapes, 4);
+            // What is behind an opaque, normal background cannot show, so the
+            // stack is only looked for when the background lets it through.
+            var seeThrough = payload.background.alpha < 1 || payload.background.blend !== 'normal';
+            payload.backdrops = seeThrough ? backdropStack(bgCand, 4, nowMs() + STACK_BUDGET_MS) : [];
         }
 
         return toJson(payload);

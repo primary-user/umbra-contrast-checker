@@ -1912,6 +1912,26 @@ async function probe(win) {
     ok(!/#btn-options\s*\{[^}]*color/.test(gearStyle) && !/--gear/.test(gearStyle),
         'the gear is the panel grey, not red: red in a contrast checker means fail');
 
+    section('a read that fails says why, instead of asking for a selection');
+    /*
+      On a real flyer the read took 67 seconds, the bridge gave up at 20, and
+      the panel showed "Select artwork on the artboard" with the text plainly
+      selected. That looked like the panel ignoring the user.
+    */
+    ({ win, doc, host, errors } = boot());
+    await wait(150);
+    host.setScenario('slowRead');
+    await wait(1200);
+    ok(/took too long/.test(txt(doc, 'ratio-note')) && !/Select artwork/.test(txt(doc, 'ratio-note')),
+        'a timed out read says Illustrator took too long, and what to do', txt(doc, 'ratio-note'));
+    host.setScenario('none');
+    await wait(1200);
+    ok(/Select artwork/.test(txt(doc, 'ratio-note')), 'and an empty selection still asks for one', txt(doc, 'ratio-note'));
+    host.setScenario('searchTimedOut');
+    await wait(1200);
+    ok(/stopped early/.test(txt(doc, 'notice')) && !/Nothing found/.test(txt(doc, 'notice')),
+        'a background search that ran out of time says so, not that nothing is behind', txt(doc, 'notice'));
+
     section('the loupe pane takes no room until there is something in it');
     ok(doc.getElementById('snapshot-frame').classList.contains('idle') &&
        !doc.getElementById('snapshot-frame').classList.contains('has-note'),

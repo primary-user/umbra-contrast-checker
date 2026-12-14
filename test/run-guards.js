@@ -492,7 +492,7 @@ ok(/geometricBounds/.test(boundsFn),
 ok(boundsFn.indexOf('geometricBounds') < boundsFn.indexOf('visibleBounds'),
     'with visibleBounds kept only as the fallback');
 
-const sweepFn = (HOST.match(/function candidateShapes\(doc\)[\s\S]*?\n\}\n/m) || [''])[0];
+const sweepFn = (HOST.match(/function candidateShapes\(doc, deadline\)[\s\S]*?\n\}\n/m) || [''])[0];
 ok(/if \(n > SWEEP_LIMIT\) n = SWEEP_LIMIT;/.test(sweepFn),
     'the sweep caps ITERATIONS, so the work is bounded and not just the output');
 ok(/n = items\.length;/.test(sweepFn) && /i < n;/.test(sweepFn),
@@ -533,11 +533,25 @@ function rect(bounds, fill, extra) {
         fillColor: fill || NONE, clipping: false }, extra));
 }
 function photo(bounds) { return base('RasterItem', { geometricBounds: bounds }); }
+/*
+  Tests list a container's contents back to front, the way they are drawn:
+  [page, card, text] puts the text on top. Illustrator's pageItems run the
+  other way, front first, with a clip group's clipping path first of all.
+  makeDoc turns the first into the second, so the host sees real order.
+*/
 function group(children, extra) {
     const g = base('GroupItem', Object.assign({ clipped: false, pageItems: list(children),
-        geometricBounds: union(children) }, extra));
+        geometricBounds: union(children), painted: children.slice() }, extra));
     children.forEach(c => { c.parent = g; });
     return g;
+}
+function isClipItem(i) {
+    return i.clipping === true || (i.typename === 'CompoundPathItem' && i.pathItems[0] && i.pathItems[0].clipping === true);
+}
+function frontFirst(painted) {
+    const clips = painted.filter(isClipItem);
+    const rest = painted.filter(i => !isClipItem(i)).reverse();
+    return clips.concat(rest);
 }
 function compound(subs) {
     const c = base('CompoundPathItem', { pathItems: list(subs), geometricBounds: union(subs) });
@@ -584,25 +598,67 @@ function areaText(bounds, runs, boxFill) {
 function makeDoc(topItems, selection) {
     const doc = { typename: 'Document', name: 'Fake.ai', fullName: '/fake/Fake.ai',
         documentColorSpace: 'DocumentColorSpace.RGB' };
-    const layer = base('Layer', { visible: true, template: false, parent: doc, pageItems: list(topItems) });
+    const front = topItems.slice().reverse();
+    const layer = base('Layer', { visible: true, template: false, parent: doc, pageItems: list(front),
+        layers: list([]) });
     topItems.forEach(i => { i.parent = layer; });
-    // doc.pageItems is recursive through groups. ASSUMED: not into compound paths.
+    (function order(items) {
+        items.forEach(i => {
+            if (i.typename !== 'GroupItem') return;
+            i.pageItems = list(frontFirst(i.painted || Array.from(i.pageItems)));
+            order(Array.from(i.pageItems));
+        });
+    }(front));
+    /*
+      doc.pageItems is recursive through groups, front first, a group before
+      its contents. absoluteZOrderPosition counts from the back, so the front
+      item holds the highest number. Both checked on a real file in Illustrator
+      30.8. ASSUMED: compound subpaths are not listed.
+    */
     const all = [];
     (function walk(items) {
         items.forEach(i => { all.push(i); if (i.typename === 'GroupItem') walk(Array.from(i.pageItems)); });
-    }(topItems));
+    }(front));
+    all.forEach((i, k) => { i.absoluteZOrderPosition = all.length - k; });
     doc.pageItems = list(all);
     doc.selection = selection ? list(selection) : list([]);
     doc.layers = list([layer]);
     return doc;
 }
-function hostFor(doc) {
+// `clock`, when given, stands in for Date so a test can make time pass.
+function hostFor(doc, clock) {
     const app = { documents: list([doc]), activeDocument: doc, convertSampleColor: () => null };
     const g = { global: {} };
     const src = HOST + '\nreturn { wcagSelection: wcagSelection, wcagApply: wcagApply, ' +
         'wcagSelectionSignature: wcagSelectionSignature, refuseReason: refuseReason };';
-    return new Function('app', '$', 'RGBColor', 'CMYKColor', 'ImageColorSpace', 'ColorConvertPurpose', src)(
-        app, g, RGBColor, CMYKColor, { RGB: 'RGB', CMYK: 'CMYK', LAB: 'LAB' }, { defaultpurpose: 'd' });
+    return new Function('app', '$', 'RGBColor', 'CMYKColor', 'ImageColorSpace', 'ColorConvertPurpose', 'Date', src)(
+        app, g, RGBColor, CMYKColor, { RGB: 'RGB', CMYK: 'CMYK', LAB: 'LAB' }, { defaultpurpose: 'd' },
+        clock || Date);
+}
+// Several layers, top first, each listed back to front like makeDoc's.
+function makeLayeredDoc(layers, selection, hiddenIndex) {
+    const doc = makeDoc(layers[0], selection);
+    const all = Array.from(doc.pageItems);
+    const made = [doc.layers[0]];
+    for (let li = 1; li < layers.length; li++) {
+        const front = layers[li].slice().reverse();
+        const layer = base('Layer', { name: 'Layer ' + (li + 1), visible: li !== hiddenIndex, template: false,
+            parent: doc, pageItems: list(front), layers: list([]) });
+        front.forEach(i => { i.parent = layer; all.push(i); });
+        made.push(layer);
+    }
+    made[0].name = 'Layer 1';
+    all.forEach((i, k) => { i.absoluteZOrderPosition = all.length - k; });
+    doc.pageItems = list(all);
+    doc.layers = list(made);
+    return doc;
+}
+// Counts reads of one property, so a test can see how much work a read did.
+function countReads(item, prop, counter) {
+    let value = item[prop];
+    Object.defineProperty(item, prop, { get() { counter.n++; return value; },
+        set(v) { value = v; }, configurable: true, enumerable: true });
+    return item;
 }
 function read(doc) { return JSON.parse(hostFor(doc).wcagSelection()); }
 const hexOf = rgb => '#' + rgb.map(n => n.toString(16).padStart(2, '0')).join('').toUpperCase();
@@ -764,6 +820,76 @@ const PAGE = () => rect([0, 1000, 1000, 0], rgbColour(250, 250, 250), { name: 'p
     const leadRes = JSON.parse(leadHost.wcagApply(leadSel.foreground.tokens.join(','), '#333333', '#767676'));
     ok(leadRes.ok && lead.textRanges[0].characterAttributes.fillColor.typename === 'GradientColor',
         'and a fix writes the solid words while the gradient word keeps its gradient', JSON.stringify(leadRes));
+
+    // --- paint order, and the cost of finding a background ---------------------
+    // Something in FRONT of the text is never its background, however well it fits.
+    const backCard = rect([60, 600, 440, 400], TEAL(), { name: 'back card' });
+    const overlay = rect([90, 540, 410, 460], RED(), { name: 'overlay' });
+    const under = text([100, 520, 400, 480], [{ text: 'Under a sticker', fill: WHITE() }]);
+    const po = read(makeDoc([PAGE(), backCard, under, overlay], [under]));
+    ok(po.background && po.background.label === 'back card',
+        'a shape in front of the text is not its background, even when it is the smaller fit', JSON.stringify(po.background));
+
+    // Hundreds of objects elsewhere in the file are not read at all.
+    const reads = { n: 0 };
+    const fillers = [];
+    for (let i = 0; i < 300; i++) {
+        fillers.push(countReads(rect([2000 + i * 3, 50, 2002 + i * 3, 40], RED(), { name: 'filler ' + i }), 'geometricBounds', reads));
+    }
+    const nearCard = rect([80, 560, 420, 440], TEAL(), { name: 'near card' });
+    const busyText = text([100, 520, 400, 480], [{ text: 'On a busy page', fill: WHITE() }]);
+    const pb = read(makeDoc([PAGE()].concat(fillers, [nearCard, busyText]), [busyText]));
+    ok(pb.background && pb.background.label === 'near card', 'the card right behind the text is found', JSON.stringify(pb.background));
+    ok(reads.n === 0, 'without touching the 300 objects stacked behind the card', reads.n + ' bounds read');
+
+    // Objects between the text and its card are skipped on bounds alone.
+    const between = { n: 0 };
+    const mid = [];
+    for (let i = 0; i < 40; i++) {
+        mid.push(countReads(rect([2000 + i * 3, 50, 2002 + i * 3, 40], RED(), { name: 'mid ' + i }), 'fillColor', between));
+    }
+    const pm = read(makeDoc([PAGE(), nearCard].concat(mid, [busyText]), [busyText]));
+    ok(pm.background && pm.background.label === 'near card', 'the card is found past 40 unrelated shapes in between',
+        JSON.stringify(pm.background));
+    ok(between.n === 0, 'and none of their colours is read, only their bounds', between.n + ' colour reads');
+
+    // Running out of time says so instead of guessing.
+    let fakeNow = 0;
+    function TickingDate() { this.t = (fakeNow += 40); }
+    TickingDate.prototype.getTime = function () { return this.t; };
+    const slowDoc = makeDoc([PAGE(), nearCard].concat(mid, [busyText]), [busyText]);
+    const pt = JSON.parse(hostFor(slowDoc, TickingDate).wcagSelection());
+    ok(pt.ok && !pt.background && pt.searchTimedOut === true,
+        'a search that runs out of time reports that, with no invented background',
+        JSON.stringify({ bg: pt.background, timedOut: pt.searchTimedOut }));
+    ok(pm.searchTimedOut === false, 'and a search that finished says it finished');
+
+    // Layers below, and a hidden layer skipped.
+    const topText = text([100, 520, 400, 480], [{ text: 'Top layer', fill: WHITE() }]);
+    const lowCard = rect([80, 560, 420, 440], TEAL(), { name: 'lower card' });
+    const hiddenCard = rect([80, 560, 420, 440], RED(), { name: 'hidden card' });
+    const pL = read(makeLayeredDoc([[topText], [hiddenCard], [lowCard]], [topText], 1));
+    ok(pL.background && pL.background.label === 'lower card',
+        'a background on a layer below is found, and one on a hidden layer is passed over', JSON.stringify(pL.background));
+
+    // --- text is sampled, not read letter by letter -------------------------------
+    const attrReads = { n: 0 };
+    const longRuns = [];
+    for (let i = 0; i < 273; i++) longRuns.push({ text: 'x', fill: BLACK() });
+    const longText = text([100, 520, 400, 480], longRuns);
+    Array.from(longText.textRanges).forEach(r => countReads(r, 'characterAttributes', attrReads));
+    const pT = read(makeDoc([PAGE(), longText], [longText]));
+    ok(pT.foreground && pT.foreground.runs === null && pT.foreground.runsPartial === false,
+        'a frame that comes back as one range per letter, all one colour, is one colour', JSON.stringify(pT.foreground.runs));
+    ok(attrReads.n <= 40, 'read from a sample, not all 273 ranges', attrReads.n + ' attribute reads');
+
+    const striped = [];
+    for (let i = 0; i < 100; i++) striped.push({ text: 'y', fill: (i >= 40 && i < 52) ? RED() : BLACK() });
+    const stripedText = text([100, 520, 400, 480], striped);
+    const pS = read(makeDoc([PAGE(), stripedText], [stripedText]));
+    ok(pS.foreground.runs && pS.foreground.runs.length === 2 && pS.foreground.runsPartial === true,
+        'a word in another colour is caught by the sample, and the verdict says it covers a sample',
+        JSON.stringify({ runs: pS.foreground.runs, partial: pS.foreground.runsPartial }));
 
     const host = hostFor(makeDoc([frameShape]));
     ok(host.refuseReason(frameShape) === null, 'a filled clipping path can be recoloured');

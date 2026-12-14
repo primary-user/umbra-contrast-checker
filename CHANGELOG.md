@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.14.0
+
+- **Fast on real files.** On a 293 object flyer, reading one text frame took
+  67 seconds, so the panel gave up and showed "Select artwork" with the text
+  selected, and Illustrator stalled every few seconds while it kept trying.
+  Umbra now looks straight behind the text in stacking order instead of
+  reading every object in the file, samples long text instead of reading it
+  letter by letter, and stops each search on a time budget.
+- **A shape in front of the text is never taken for its background.** The old
+  search picked the smallest shape that covered the text, wherever it sat.
+- **A failed read says why.** A timeout or an error now says what happened and
+  what to do, instead of asking you to select something you already selected.
+- **The panel backs off on heavy files.** It polls and re-reads less often when
+  Illustrator is slow to answer, so it never becomes the busiest thing in the
+  app.
+- **A search that runs out of time says so** rather than measuring against a
+  guess.
+
 ## 1.13.0
 
 - **A compact header.** AA and AAA now sit side by side as a switch, with the
