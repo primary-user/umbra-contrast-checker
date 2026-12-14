@@ -1,213 +1,66 @@
 # Umbra Contrast Checker
 
-An Adobe Illustrator panel that measures WCAG colour contrast on live artwork,
-explains what it measured, and recolours the artwork for you when it fails.
-
 [![Download for macOS](https://img.shields.io/badge/Download-macOS-0b5cad?style=for-the-badge)](../../releases/latest/download/UmbraContrastChecker-macOS.zxp)
 [![Download for Windows](https://img.shields.io/badge/Download-Windows-0b5cad?style=for-the-badge)](../../releases/latest/download/UmbraContrastChecker-Windows.zxp)
 [![Support on Ko-fi](https://img.shields.io/badge/Support-Ko--fi-c13b37?style=for-the-badge)](https://ko-fi.com/artchemylabs)
 
-Free. Illustrator 2020 or newer, on macOS or Windows. [Install in three
-steps](#install).
+A free contrast checker that lives inside Adobe Illustrator. Select your text and it tells you if it passes WCAG. If it doesn't, it shows you how to fix it and changes the color for you.
 
 <p align="center">
-  <img src="docs/images/panel.png" width="340" alt="The panel grading white 12px text on a teal background at 4.12:1. It fails AA for body text, passes for large text and icons, and shows hue, saturation and brightness sliders with the passing thresholds marked.">
+  <img src="docs/images/panel.png" width="300" alt="The Umbra panel checking white text on a teal background. It reads 4.12 to 1, which fails AA for body text and passes for large text and icons. Below are the two colors with hue, saturation and brightness sliders, and the brightness tracks are marked where each color starts to pass.">
 </p>
 
-It is deliberately unglamorous about one thing. **When it cannot read a colour,
-it shows no number at all.** An accessibility tool that guesses is worse than no
-tool, because a confident green tick on artwork nobody checked is exactly the
-outcome everyone involved was trying to avoid.
+## Why I made this
 
-Built and maintained by [Artchemy Labs](https://artchemylabs.com).
+I'm a designer, and a lot of my work has to meet WCAG AA. Checking it used to mean copying hex codes out of Illustrator and pasting them into WebAIM, one pair at a time. I hated it.
 
-**Free to use. Source available so you can check it. Not open source.** Use it
-for anything, including paid client work, on every machine at your company, at
-no cost. Read and modify your own copy. Do not hand it out or sell it. Details
-in [LICENSE](LICENSE), which opens with a plain-language summary.
+So I built the checker I wanted, right next to the artwork. It reads the colors straight from your file, so you can check while you design instead of at the very end.
 
-The source is public on purpose. A contrast checker asks you to trust a number,
-and you should be able to see how that number was reached.
+If you work with government clients or state funded programs, you already know the ask. Everyone wants AA now, and contrast is where most designs fall short.
 
----
-
-## Requirements
-
-Adobe Illustrator CC 2020 (24.0) or newer, on macOS or Windows.
-
-Nothing else. No account, no subscription, no network connection, no companion
-app.
-
----
+It's not perfect, but I use it every day. It's free, and it'll stay free.
 
 ## Install
 
-1. **Download** the file for your computer,
-   [macOS](../../releases/latest/download/UmbraContrastChecker-macOS.zxp) or
-   [Windows](../../releases/latest/download/UmbraContrastChecker-Windows.zxp).
-   Every version is on the [Releases](../../releases) page.
-2. **Install it** with a free ZXP installer.
-   [ZXP Installer](https://aescripts.com/learn/zxp-installer/) from aescripts
-   runs on macOS and Windows, and so does [Anastasiy's Extension
-   Manager](https://install.anastasiy.com/).
-3. **Restart Illustrator** and open **Window, then Extensions, then Umbra
-   Contrast Checker**.
+1. Download the file for your computer, [macOS](../../releases/latest/download/UmbraContrastChecker-macOS.zxp) or [Windows](../../releases/latest/download/UmbraContrastChecker-Windows.zxp).
+2. Open it with a free ZXP installer. [ZXP Installer](https://aescripts.com/learn/zxp-installer/) and [Anastasiy's Extension Manager](https://install.anastasiy.com/) both work on Mac and Windows.
+3. Restart Illustrator and open **Window > Extensions > Umbra Contrast Checker**.
 
-To update, install the newer file the same way. It replaces the one you have.
+To update later, install the new file the same way. It replaces the old one. Every version is on the [Releases](../../releases) page.
 
-The first time you use the eyedropper, macOS asks for Screen Recording
-permission for Illustrator. Grant it once in System Settings, under Privacy and
-Security, then click the eyedropper again. That permission is what lets the
-panel read the colours your artwork actually renders.
+Works with Illustrator 2020 or newer on macOS and Windows. No account, no subscription, no internet needed.
 
-[INSTALL.md](INSTALL.md) has the full walkthrough, a way in without an
-installer, and the fixes for the few things that occasionally go wrong.
+On a Mac, the first time you use the eyedropper, macOS asks for Screen Recording permission for Illustrator. Turn it on in System Settings under Privacy & Security, then click the eyedropper again.
 
----
+Stuck? [INSTALL.md](INSTALL.md) covers installing without a ZXP installer and fixes for the few things that go wrong.
 
-## What it does
+## How to use it
 
-**Measures the selection.** Click a text object and the ratio appears, graded
-against WCAG 2.2 AA and AAA for body text, large text and non-text contrast. The
-background is found for you and composited through opacity and blend modes, so
-the number reflects what actually renders rather than what was authored. It
-finds shapes, compound paths, filled text boxes and Draw Inside frames, and
-counts cropped artwork only where its mask lets it show.
+- **Select your text.** Umbra finds the shape behind it and shows the contrast ratio, graded for body text, large text and icons.
+- **Set your target.** The AA and AAA switch at the top picks what you're aiming for.
+- **Fix it.** Click a mark on a brightness slider, or drag until the ratio turns green. If no brightness works, Umbra offers colors that do. The new color goes straight onto your artwork, and Cmd Z (Ctrl Z on Windows) takes it back.
+- **Eyedrop anything.** The eyedropper magnifies whatever is under your pointer, so you can check text over photos and gradients too.
 
-**Grades every colour in the text.** When one text frame mixes colours, sizes
-or weights, each part is checked against its own threshold and the verdict is
-the weakest. A fix recolours that part and nothing else.
+## What it handles
 
-**Knows screen from print.** WCAG's large text is 18pt, or 14pt bold, in CSS
-points, which on screen is 24px, or 18.66px bold. An Illustrator web document
-counts one pixel as one point, so 18px type there is body text and needs 4.5:1,
-not 3:1. The panel reads an RGB document as screen and a CMYK one as print, shows
-which rule it used in the unit beside the size, and lets you override it under
-the gear.
+- Text with more than one color in it. Every part gets checked, and the weakest one decides.
+- Opacity and blend modes, so the number matches what you actually see.
+- Text over a gradient, checked at its worst spot instead of an average.
+- Clipping masks, Draw Inside, compound paths and filled text boxes.
+- Screen and print sizes. RGB files use web sizes and CMYK files use print sizes, and you can switch it in the panel options.
+- Outlined type. Umbra asks whether it's body or large text instead of guessing.
+- Big, busy files. Version 1.14 reads them in a few seconds, where older versions gave up.
 
-**Explains itself when the answer is surprising.** Black text inside a group at
-50% opacity renders as mid-grey, and the panel says so by name rather than just
-reporting a low number.
+When Umbra can't read a color, it won't show a number. A green check on something nobody measured is worse than no check at all.
 
-> Text is #000000, but renders #7B7A75 (group "Header" at 50% opacity).
-> [Measure the authored colours instead]
+[How it works](docs/how-it-works.md) has the full details and the known limits.
 
-**Samples anything on screen.** The eyedropper opens a loupe. Magnified pixels
-around the pointer, with a live hex and a live contrast ratio, so you can hover
-across a photo or a gradient and see where text would start passing. Click, or
-press Enter, to lock a colour. Your selection is restored afterwards, so the
-click leaves nothing behind. Esc gives the colour back to the artwork.
+## Found a bug?
 
-**Suggests fixes and applies them.** Each suggestion shows the ratio it would
-achieve and how far it moves from the current colour, ordered from the smallest
-visual change to the highest contrast. Clicking one writes it back to every
-object sharing that colour, outlined text included. Cmd or Ctrl plus Z undoes
-it.
+[Open an issue](../../issues) with your panel version, which is at the bottom of the gear menu, and what was behind the text. A wrong number is the bug I want to hear about first.
 
-**Adjusts colour with sliders, live.** Hue, saturation and brightness under each
-swatch, the way Illustrator's own colour panel works. The compliance thresholds
-are drawn on the brightness track at 3:1, 4.5:1 and 7:1, with the passing
-stretch painted, so you can see where a colour starts passing before you touch
-it. Click a mark to move the least distance that clears it. Dragging previews in
-the panel. Letting go writes to the artwork once, as a single undo step.
+## License
 
-**Handles text on a gradient.** It grades the worst point along the whole ramp,
-not just the stops and never an average, and tells you the range. Grading the
-stops misses the middle: #767676 text on a white to black ramp is 4.54:1 against
-both ends and 1.00:1 a little past halfway, where the ramp is its own colour. A
-red to green ramp is darker in the middle than at either end, so black text that
-passes at both stops can fail in between. The panel catches both.
+Free to use for anything, including paid client work, on as many machines as you like. The source is public so you can see how every number gets made, and you're welcome to change your own copy. Please don't redistribute it, sell it or post your own build. Share a link to this page instead. The details are in [LICENSE](LICENSE).
 
-**Offers a fix at every WCAG rung** when the slider cannot get there. One swatch
-each for 3:1, 4.5:1 and 7:1, the nearest colour to yours that reaches each. It
-appears only when no brightness at your current hue passes, so its presence is
-itself information. Rungs no shade of that colour can reach say so rather than
-quietly disappearing.
-
-**States what it conforms to.** A footnote at the bottom of the panel reads
-*WCAG 2.2 AA · 1.4.3, 1.4.11*, the success criteria the target level applies.
-Switch to AAA and it adds 1.4.6. It sits on the face of the panel, where a
-compliance reviewer can see it without opening a menu, and clicking it shows
-the thresholds. WCAG 2.2 has been the W3C Recommendation since December
-2024 and its contrast criteria are unchanged from 2.1 and 2.0, so a requirement
-written against any of the three is satisfied by this reading.
-
-**Remembers what you set.** Target level, size override and rendered colour
-measurement all survive a restart.
-
-**Works from the keyboard, and passes its own audit.** Every control is in the
-tab order. The options popover traps Tab and restores
-focus. Verdicts are announced. Pass and fail never rely on colour alone, and
-every piece of text and every icon in the panel clears the same thresholds the
-panel demands of your artwork.
-
----
-
-## Known limits
-
-Worth knowing before you rely on it.
-
-- **The loupe lives in the panel, not at the cursor.** A floating magnifier that
-  follows the pointer needs a transparent, always on top window, which Adobe's
-  extension runtime cannot create.
-- **A pick click reaches Illustrator.** Your selection is restored afterwards
-  and nothing is left behind, but with a *drawing* tool active the click will
-  draw, and that cannot be undone for you. Use the Selection tool, or press
-  Enter instead of clicking.
-- **A text cursor cannot be restored.** If you had a caret blinking in a text
-  frame rather than objects selected, the panel leaves it alone rather than
-  guessing where it was.
-- **Deeply nested blend groups are approximated.** The panel names the container
-  it used, so you can always see what it assumed.
-- **Screen samples are display colour.** On a wide gamut monitor the eyedropper
-  reads the display's colour space rather than the document's sRGB, and the
-  panel says so. Plain solid fills never need the eyedropper: those are read
-  straight from the document.
-- **CMYK documents** are converted to sRGB for measurement, which is an
-  approximation. The panel says so in the gear menu.
-- **Area type is judged by its box.** Illustrator does not report where the
-  letters sit inside an area type frame, so the panel looks for the shape behind
-  most of the frame. A frame drawn far larger than its text can still meet the
-  wrong shape; select the text and its background together to settle it.
-- **A hole is part of its shape.** Text placed inside the hole of a ring or a
-  cut out letter is measured against the ring's fill.
-- **Outlined text is paths, not text.** The panel cannot tell a headline from
-  an icon set, so when a selection is shaped like outlined type it asks, and one
-  tap grades it as body or large text, because WCAG grades images of text as
-  text unless they are a logo. That answer holds for the one selection and is
-  never saved. The panel still recolours every letter when you apply a fix.
-
----
-
-## Reporting a bug
-
-Open an issue with the panel version, which is at the bottom of the gear menu,
-and what the artwork was: a gradient behind text and a flat fill behind text are
-different code paths. If Illustrator crashed, attach the newest Adobe Illustrator
-`.ips` file from `~/Library/Logs/DiagnosticReports`. It names the exact place it
-failed.
-
-**A wrong number is the bug worth reporting fastest.** Everything else in this
-panel is a convenience. A confident ratio for artwork it never measured is the
-one failure that makes the tool worse than not having it, and it gets fixed
-ahead of anything else.
-
----
-
-## Licence
-
-Umbra Contrast Checker Source-Available License 1.0.
-Copyright (c) 2026 Artchemy Labs LLC. All rights reserved.
-
-**You may** use it free for anything, including commercial and paid client work,
-on any number of machines. Read the source, audit it, and modify your own copy.
-Fork it to study it or to send a change back.
-
-**You may not** distribute it, sell it, bundle it into something you charge for,
-publish a build or a renamed version, or list it on any marketplace. Send people
-the link to this repository instead. That is always welcome.
-
-Want to do something this does not cover? [Ask](https://artchemylabs.com).
-Redistribution and bundling rights are available by agreement.
-
-If it saves you an afternoon, [Ko-fi](https://ko-fi.com/artchemylabs) is there.
+Made by [Artchemy Labs](https://artchemylabs.com). If it saves you an afternoon, my [tip jar](https://ko-fi.com/artchemylabs) is always open.
