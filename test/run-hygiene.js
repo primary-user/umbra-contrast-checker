@@ -29,8 +29,9 @@ const CSS = read('client/css/panel.css');
 const PANEL = read('client/js/panel.js');
 const CEP = read('client/js/cep.js');
 const COLOR = read('client/js/color.js');
+const UPDATE = read('client/js/update.js');
 const HOST = read('host/index.jsx');
-const CLIENT_JS = PANEL + '\n' + CEP + '\n' + COLOR;
+const CLIENT_JS = PANEL + '\n' + CEP + '\n' + COLOR + '\n' + UPDATE;
 
 let pass = 0, fail = 0;
 const failures = [];
@@ -92,7 +93,7 @@ ok(unusedHost.length === 0,
 // ---------------------------------------------------------------------------
 section('no orphaned code');
 
-for (const [name, src] of [['panel.js', PANEL], ['cep.js', CEP], ['color.js', COLOR]]) {
+for (const [name, src] of [['panel.js', PANEL], ['cep.js', CEP], ['color.js', COLOR], ['update.js', UPDATE]]) {
     const fns = matches(src, /^\s*function (\w+)\s*\(/gm);
     const dead = fns.filter(f => {
         const uses = (src.match(new RegExp('\\b' + f + '\\b', 'g')) || []).length;

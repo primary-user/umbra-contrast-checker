@@ -97,95 +97,89 @@ Restart Illustrator either way.
 at all rather than guessing. That is what the eyedropper is for. Gradients are read, and graded
 along their whole length.
 
+### Fixing a colour
+
+When the selection fails your target, the middle of the panel shows four buttons, **Text
+darker**, **Text lighter**, **Background darker** and **Background lighter**. Each shows the
+exact colour it would apply and how big a change that is. The smallest change is filled blue.
+A move that cannot pass is dashed and says why, for example white text that cannot get any
+lighter. Click a button and the colour goes onto your artwork. **Undo** in the tools row puts
+it back, and Cmd/Ctrl+Z in Illustrator works too.
+
+For finer control, click the chevron, or the colour chip at the top left, to open the
+details. Each colour has a brightness slider with the passing range painted on its track.
+Click a mark to land exactly on a threshold, or drag.
+
 ### Using the eyedropper
 
-The eyedropper opens a **loupe** above the tools: it shows the pixels immediately around your pointer, magnified,
-with a crosshair on the one you would pick, and the hex plus the live contrast ratio underneath.
-It works like a system colour picker. Hover around a photo or a gradient and you can see where
-the text would start passing, before committing to anything.
+1. Click the **eyedropper** in the tools row. The middle of the panel turns into a
+   **loupe** with the step you are on beside it, first the text, then the background.
+2. **Move the mouse** anywhere on screen. The loupe follows, with the hex and the live
+   contrast ratio of the pixel under the crosshair.
+3. **Click, or press Enter**, to lock that pixel. The background step starts by itself.
+   When both are locked the loupe closes and the answer is back.
 
-1. Click the **eyedropper** (or **Text** / **Bg** to choose which colour you are setting).
-   The preview picks up a blue edge to show it is tracking.
-2. **Move the mouse** anywhere on screen. Over the artboard, over another application, it
-   doesn't matter. The loupe follows, and the hex of the crosshair pixel is shown beside it.
-3. **Click, or press Enter** (or Space), to lock that pixel. Either works.
+To pick just one side, click its slot in the loupe. **Esc** cancels.
 
-   A click also reaches Illustrator. The panel cannot intercept it, because CEP has no way to
-   put a transparent window over the screen the way a native picker does. So it repairs the
-   damage instead: it asks Illustrator to put the selection back exactly as it was, and
-   selection changes are not undo steps, so nothing is left behind. **With a drawing tool
-   active the click really does draw**, and nothing can undo that for you. Switch to the
-   Selection tool, or use Enter.
-4. The frame **freezes** at that moment. If the crosshair was a pixel off, just **click the
-   pixel you wanted** inside the frozen loupe.
-5. **Esc** cancels, or clears the sample.
+A click also reaches Illustrator. The panel cannot intercept it, because CEP has no way to
+put a transparent window over the screen the way a native picker does. So it puts your
+selection back afterwards, and selection changes are not undo steps, so nothing is left
+behind. If the click left a text cursor in a text frame, it is left where it is. **With a
+drawing tool active the click really does draw**, and nothing can undo that for you. Switch to
+the Selection tool, or use Enter.
 
-Clicks on the panel's own controls are not picks. The gear, the level switch, Auto and the
-Text/Bg buttons do what they always do, even while the loupe is armed.
+While the eyedropper is on, your next click anywhere is a pick. A session you started stops
+after 45 seconds, and the background step, which starts by itself, stops after 15.
 
 If nothing seems to happen when you press Enter, click once on the panel first. It needs
-keyboard focus, and clicking inside Illustrator's canvas takes that away.
-
-One case the panel deliberately leaves alone: if you had a **text cursor** blinking inside a
-text frame rather than objects selected, it cannot put that back afterwards, so it does not try.
+keyboard focus, and clicking inside Illustrator's canvas takes that away. The reverse is also
+true. After you click a button in the panel, Cmd/Ctrl+V goes to the panel, so click into your
+text frame before pasting.
 
 The first time you use the eyedropper, macOS will ask for **Screen Recording** permission for
-Illustrator. Grant it in System Settings → Privacy & Security → Screen Recording, then click the
-eyedropper again. This is a one-time step, and it is what lets the panel see your artwork as
-displayed, gradients and all.
+Illustrator. Grant it in System Settings, Privacy & Security, Screen Recording, then click the
+eyedropper again.
 
-The crosshair, the hex and the ratio track your pointer smoothly. The captured pixels refresh a
-few times a second underneath them (each capture is a screenshot, and that is what it costs),
-but each one covers far more area than the window shows, so ordinary movements are served from
-the frame already in hand rather than waiting on a new one.
+While a picked colour is in use, **Back to artwork colors** appears in the tools row. Click it,
+or press Esc, to hand both colours back to the artwork. Hover it to see where the picked
+colour came from.
 
-Two consequences worth knowing. If you move a long way in one go, the crosshair dims for a
-moment while the capture catches up. And if you press Enter during that moment, it waits and
-then takes the pixel you were over **when you pressed**, not wherever the pointer has drifted
-to since. If that pixel never comes back into view it says so rather than guessing.
+### The panel menu
 
-When the pointer stops moving the loupe slows down on its own, and a tracking session stops
-after 45 seconds so an eyedropper you armed and forgot about is not still capturing your screen
-an hour later.
+Settings are in the panel's own menu, at the top right of the panel's tab.
 
-The chip beside the eyedropper is a mode switch, always labelled **Auto**. Lit, both colours
-come from the artwork itself, colour-managed. Dimmed, at least one of them is a colour you
-picked by hand. Hover it to see what was picked, and click it to hand both colours back to the
-artwork. **Esc** does the same thing. The
-**Text** and **Bg** buttons each carry a dot showing whether that slot is holding a picked
-colour.
+- **Aim for AA** or **Aim for AAA**. The AA and AAA badges in the panel do the same. Each
+  badge also shows whether the selection passes at that level.
+- **Treat text as** Auto, Body text, Large text or Icon or graphic.
+- **Text sizes for** decides what counts as large text. WCAG's sizes are CSS points, so on
+  **Screen** large text starts at 24px, or 18.66px bold; in **Print** it is 18pt, or 14pt
+  bold. **Auto** uses Screen for RGB documents and Print for CMYK.
+- **Measure what renders** applies opacity and blend modes. Turn it off to measure the
+  authored fills.
+- **Show details**, **Check for updates daily** and **Check for updates now**.
+- Links to how Umbra measures, Artchemy Labs, Ko-fi and the releases page.
 
-While a colour is picked by hand, the panel will not write a suggested fix to that side. There
-is no object behind a screen pixel to write it to, and it used to recolour whichever shape it
-had detected underneath instead. Fixes for the *other* side still work; release the pick with
-Auto to change this one.
-
-### The target level
-
-The header is the target level: **AA** and **AAA** side by side, the one in use filled blue.
-Click the other to switch. It is in the header rather than in the gear because it is what
-every number in the panel means, and the results table tints that level's column to match. The verdict, the swatch colours and
-the suggested fixes are all graded against it. The same control is in the
-gear popover under **Target level**; they are two views of one setting.
-
-**Medium** decides what counts as large text. WCAG's sizes are CSS points, so on **Screen**
-large text starts at 24px, or 18.66px bold; in **Print** it is 18pt, or 14pt bold. **Auto**
-uses Screen for RGB documents and Print for CMYK. The verdict line shows which one it used:
-`18px body text` on screen, `18pt large text` in print.
+Right click anywhere in the panel to copy the text colour, the background, or both as CSS.
 
 When a selection looks like outlined type, a group of same-coloured paths with holes in them,
 the panel asks whether to grade it as body or large text. That answer is for the one selection
-and is never saved.
+and is never saved. Everything else above is remembered between sessions.
 
-Target level, **Medium**, **Treat text as** and **Measure rendered colour** are remembered
-between sessions.
+The tools row stays quiet while everything works. It shows **Applying…** while a fix is being
+written, **Not applied** if a write fails, and **Not connected** if the panel loses touch
+with Illustrator.
 
-The header stays quiet while everything works. It shows **Applying…** while a fix is being
-written to your artwork, **Not applied** if a write fails, and **Not connected** if the panel
-loses touch with Illustrator.
+### Updating
+
+Once a day the panel asks GitHub whether a newer version is out. If one is, an **Update**
+button appears in the tools row. Click it and your browser downloads the signed file. Umbra
+waits for it in your Downloads folder, checks it against the release, and opens it in your ZXP
+installer. Install, then restart Illustrator. If no installer opens, the button turns into
+**Show Downloads**; open the file there with your ZXP installer.
 
 The footnote at the bottom names the standard and the success criteria your target level
-applies. Click it for the thresholds and a link to the specification.
+applies, and the version you are running. Click it for the thresholds and a link to the
+specification.
 
 ---
 
@@ -240,7 +234,7 @@ too, but patterns and placed images are not: use the eyedropper for those.
 
 ## Still stuck
 
-Open an issue. Include the panel version from the bottom of the gear menu, your Illustrator
+Open an issue. Include the panel version from the bottom of the panel, your Illustrator
 version, your OS, and what the artwork was. If Illustrator crashed, attach the newest Adobe
 Illustrator `.ips` file from `~/Library/Logs/DiagnosticReports`. A gradient behind text and a flat fill behind text are different code paths, and
 knowing which one you were on saves the first two replies.

@@ -72,15 +72,23 @@
       broken, which is what it was.
 
       LOUPE_PIXELS_ACROSS sets the magnification — how many captured pixels span
-      the pane. Forty shows enough of the surroundings to aim by, with pixels
-      still large enough to click individually.
+      the pane. The pane is an 88px square beside the instruction now, so
+      sixteen across keeps each pixel about as big as forty did across the old
+      220px strip: large enough to aim at one.
     */
     var LOUPE_POINTS = 128;
-    var LOUPE_PIXELS_ACROSS = 40;   // more pixels across = smaller, less blocky ones
+    var LOUPE_PIXELS_ACROSS = 16;   // more pixels across = smaller, less blocky ones
     var LOUPE_TRACK_MS = 40;        // crosshair and panning: pure canvas work
     var LOUPE_MIN_GAP_MS = 60;      // floor between captures, so a fast machine doesn't spin
     var LOUPE_IDLE_GAP_MS = 600;    // pointer hasn't moved: no reason to re-grab at speed
     var LOUPE_SESSION_MS = 45000;   // hard stop, so a forgotten loupe can't capture forever
+    /*
+      The background step of a two step pick arms itself, so the person did not
+      just ask for it. While it is armed, any click on the artboard is a pick,
+      which caught people clicking into a text box to paste. It stands down
+      sooner than a loupe someone armed on purpose.
+    */
+    var LOUPE_STEP_TWO_MS = 15000;
     var LOCK_PATIENCE_MS = 1800;    // how long Enter waits for the pixel it asked for
     var LOUPE_FAILURE_LIMIT = 3;
 
@@ -113,9 +121,14 @@
         medium: 'auto',             // auto, screen or print: decides what counts as large text
         sizeHinted: false,          // sizeMode was set from the outlined type note, for this artwork only
         useRendered: true,
-        fixes: [],
-        fixTarget: 'fg',
-        fixTargetAuto: true,
+        fixes: [],                  // the four cells of the fix grid
+        bestFix: '',                // the key of the smallest change, or ''
+        undo: null,                 // { side, rgb, hex }: what the last fix replaced
+        details: false,             // the details section is open
+        pickChain: false,           // a two step pick under way: text, then background
+        zoneWanted: 'message',      // what the middle shows when not picking
+        version: '',                // the running version, from the host
+        update: { enabled: true, lastCheck: 0 },
         docStem: '',                // the document half of the signature, watched
                                     // so the colour space note cannot go stale
         docName: '',
@@ -256,6 +269,11 @@
             }
             if (typeof saved.useRendered === 'boolean') state.useRendered = saved.useRendered;
             if (['auto', 'screen', 'print'].indexOf(saved.medium) >= 0) state.medium = saved.medium;
+            if (typeof saved.details === 'boolean') state.details = saved.details;
+            if (saved.update && typeof saved.update === 'object') {
+                state.update.enabled = saved.update.enabled !== false;
+                state.update.lastCheck = Number(saved.update.lastCheck) || 0;
+            }
         } catch (e) {}
     }
 
@@ -267,7 +285,9 @@
                 // and must not become every future selection's default.
                 sizeMode: state.sizeHinted ? 'auto' : state.sizeMode,
                 useRendered: state.useRendered,
-                medium: state.medium
+                medium: state.medium,
+                details: state.details,
+                update: { enabled: state.update.enabled !== false, lastCheck: state.update.lastCheck || 0 }
             }));
         } catch (e) {}
     }
@@ -487,15 +507,17 @@
         el('ratio').className = 'ratio';
         setText('ratio-note', hint || '');
         el('ratio-note').className = 'note verdict-note';
+        setText('head-note', hint || '');
         paintMatrix(null);
-        el('fixes').innerHTML = '';
+        paintBadges(null);
         state.fixes = [];
-        setText('fix-target', '');
+        state.bestFix = '';
         setText('fix-note', '');
-        show(el('fix-block'), false);
-        showNotice(message);
+        showNotice(null);
         show(el('appearance-note'), false);
         show(el('outline-note'), false);
+        showMessage(message, false);
+        paintTools();
         if (message) announce(message);
     }
 
@@ -609,24 +631,27 @@
         var hasSelection = !!(p && p.ok);
 
         if (!hasSelection && !state.pickFg && !state.pickBg) {
+            var why = readErrorText(state.readError);
             setRatio('·');
             el('ratio').className = 'ratio';
-            setText('ratio-note', readErrorText(state.readError) || 'Select artwork on the artboard');
+            setText('ratio-note', why || 'Select artwork on the artboard');
+            el('ratio-note').className = 'note verdict-note';
+            setText('head-note', why ? 'Not read' : 'Nothing selected');
             paintMatrix(null);
-            paintSwatch('swatch-fg', 'hex-fg', null);
-            paintSwatch('swatch-bg', 'hex-bg', null);
-            el('fixes').innerHTML = '';
-            // Clearing the buttons is not clearing the state: leaving the old
-            // list behind made Diagnose report five fixes for no selection.
+            paintBadges(null);
+            paintPair(null, null, null);
+            // Clearing the buttons is not clearing the state.
             state.fixes = [];
-            setText('fix-target', '');
+            state.bestFix = '';
             setText('fix-note', '');
-            show(el('fix-block'), false);
             paintPreviewSize();
             paintSliders();
             showNotice(null);
             show(el('appearance-note'), false);
             show(el('outline-note'), false);
+            showMessage(why || 'Select text and what sits behind it.', !!why);
+            paintTools();
+            paintMenus();
             return;
         }
 
@@ -641,8 +666,7 @@
           missing.
         */
         if (!hasSelection && !(state.pickFg && state.pickBg)) {
-            paintSwatch('swatch-fg', 'hex-fg', state.pickFg || null);
-            paintSwatch('swatch-bg', 'hex-bg', state.pickBg || null);
+            paintPair(state.pickFg || null, state.pickBg || null, null);
             showBlank(
                 'One colour picked and nothing selected to measure it against. ' +
                 'Sample the ' + (state.pickFg ? 'background' : 'text') +
@@ -657,8 +681,7 @@
         // Refuse to invent a verdict for artwork we cannot read.
         var blocked = unreadableReason();
         if (blocked) {
-            paintSwatch('swatch-fg', 'hex-fg', state.pickFg || null);
-            paintSwatch('swatch-bg', 'hex-bg', state.pickBg || null);
+            paintPair(state.pickFg || null, state.pickBg || null, null);
             showBlank(
                 'The ' + blocked.side + ' is ' + describeKind(blocked.kind) +
                 ', so there is no single colour to measure. Use the eyedropper to sample it.',
@@ -696,9 +719,7 @@
         var reached = C.gradeFor(ratio, sizeClass);
         var needed = C.requiredRatio(state.level, sizeClass);
 
-        paintSwatch('swatch-fg', 'hex-fg', fg);
-        if (against.length > 1) paintGradientSwatch(backgroundColours(true));
-        else paintSwatch('swatch-bg', 'hex-bg', bg);
+        paintPair(fg, bg, against.length > 1 ? backgroundColours(true) : null);
 
         setRatio(C.displayRatio(ratio));
         el('ratio').className = 'ratio ' + (meets ? 'pass' : 'fail');
@@ -732,6 +753,10 @@
             ? ptText + sizeWord + ' · passes ' + state.level + spanText
             : ptText + sizeWord + ' · needs ' + needed + ' for ' + state.level + spanText);
         el('ratio-note').className = 'note verdict-note' + (meets ? '' : ' verdict-short');
+        setText('head-note', (state.sizeMode !== 'auto' ? 'As ' + sizeWordShort(sizeClass).toLowerCase()
+                                                         : sizeWordShort(sizeClass)) +
+                             ' · ' + (meets ? 'passes ' + state.level : 'needs ' + needed));
+        paintBadges(ratio, sizeClass);
 
         /*
           Announced, not just repainted.
@@ -752,7 +777,9 @@
         renderNotices();
         renderAppearanceNote();
         renderOutlineNote();
-        renderFixes(fg, bg, sizeClass, against, ratio);
+        renderGrid(fg, bg, sizeClass, against, ratio);
+        paintTools();
+        paintMenus();
     }
 
     /*
@@ -762,43 +789,58 @@
       which reads as a solid colour that simply is not there — and hides the
       very thing the verdict is about. Paint the stops as a gradient and say so.
     */
-    function paintGradientSwatch(stops) {
-        var node = el('swatch-bg');
+    function gradientCss(stops) {
         var parts = [];
         for (var i = 0; i < stops.length; i++) parts.push(C.toHex(stops[i]));
-        node.style.background = 'linear-gradient(90deg, ' + parts.join(', ') + ')';
-
-        setText('hex-bg', 'gradient');
-        /*
-          The ink has to read against the stop the label actually sits on — the
-          leftmost one, since the ramp is painted left to right and the text is
-          left-aligned. Using stops[0] was right by accident and wrong by
-          intent: the old comment claimed "the worst end", which on a
-          white-to-black ramp put black text over the black end.
-        */
-        el('hex-bg').style.color = C.toHex(C.readableInk(stops[0]));
-        node.title = parts.join(' → ');
+        return 'linear-gradient(90deg, ' + parts.join(', ') + ')';
     }
 
-    function paintSwatch(swatchId, hexId, rgb) {
-        var node = el(swatchId);
+    function paintGradientSwatch(stops) {
+        el('hex-swatch-bg').style.background = gradientCss(stops);
+        setText('hex-bg', 'gradient');
+        var parts = [];
+        for (var i = 0; i < stops.length; i++) parts.push(C.toHex(stops[i]));
+        el('swatch-bg').title = parts.join(' → ');
+    }
+
+    function paintSwatch(side, rgb) {
+        var swatch = el(side === 'fg' ? 'hex-swatch-fg' : 'hex-swatch-bg');
+        var hexId = side === 'fg' ? 'hex-fg' : 'hex-bg';
+        var button = el(side === 'fg' ? 'swatch-fg' : 'swatch-bg');
         if (!rgb) {
-            node.style.background = '#808080';
-            node.title = '';
+            swatch.style.background = '#808080';
+            button.title = '';
             setText(hexId, '·');
             return;
         }
-
         var hex = C.toHex(rgb);
-        // Assigning `background` replaces a linear-gradient left by a previous
-        // selection; assigning backgroundColor alone would not.
-        node.style.background = hex;
-        node.title = '';
+        // Assigning `background` replaces a gradient left by a previous selection.
+        swatch.style.background = hex;
+        button.title = 'Click to copy ' + hex;
         setText(hexId, hex);
+    }
 
-        // A contrast tool printing an unreadable label on its own swatch would
-        // be a poor advertisement. Pick the ink the same way we grade artwork.
-        el(hexId).style.color = C.toHex(C.readableInk(rgb));
+    /*
+      The pair, as a specimen: "Aa" in the text colour on the background colour,
+      in the header, and the two keys over the fix grid's columns.
+    */
+    function paintPair(fg, bg, stops) {
+        paintSwatch('fg', fg);
+        if (stops) paintGradientSwatch(stops);
+        else paintSwatch('bg', bg);
+
+        var paint = stops ? gradientCss(stops) : (bg ? C.toHex(bg) : '#808080');
+        var chip = el('pair-chip');
+        chip.style.background = paint;
+        chip.style.color = fg ? C.toHex(fg) : '#ffffff';
+        el('key-fg').style.background = fg ? C.toHex(fg) : '#808080';
+        el('key-bg').style.background = paint;
+
+        var said = (fg && (bg || stops))
+            ? 'Text ' + C.toHex(fg) + ' on ' + (stops ? 'a gradient' : C.toHex(bg))
+            : 'No colours yet';
+        chip.title = said + '. Click for details.';
+        chip.setAttribute('aria-label', said + '. ' + (state.details ? 'Hide' : 'Show') + ' details');
     }
 
     function paintMatrix(ratio) {
@@ -919,11 +961,11 @@
           popover, which most people open once. Say it beside the verdict it
           qualifies, not in a drawer.
         */
-        if (state.colorSpace === 'CMYK') {
-            showNotice('CMYK document, converted to sRGB, so ratios are close but approximate.', true);
-            return;
-        }
-
+        /*
+          The CMYK caveat on its own lives in the details, beside the document
+          name. On the face of a panel that stays open all day it was two lines
+          of amber that never went away and said nothing new.
+        */
         showNotice(null);
     }
 
@@ -995,7 +1037,6 @@
             button.addEventListener('click', function () {
                 state.sizeMode = choice[0];
                 state.sizeHinted = true;
-                paintSegment('seg-size', choice[0]);
                 renderAll();
             });
             node.appendChild(button);
@@ -1041,8 +1082,8 @@
         link.className = 'link-btn';
         link.textContent = 'Measure the authored colours instead';
         link.addEventListener('click', function () {
-            el('opt-rendered').checked = false;
             state.useRendered = false;
+            savePrefs();
             renderAll();
         });
         node.appendChild(link);
@@ -1051,308 +1092,294 @@
     }
 
     // -----------------------------------------------------------------------
-    // Fix swatches
+    // The fix grid
     // -----------------------------------------------------------------------
-
-    /*
-      Which colour should move?
-
-      Sweeping the foreground's own hue is the obvious choice, but it gives bad
-      advice for achromatic text: white failing on teal yields only near-black
-      suggestions, because white has no hue to work with. Nobody wants black text
-      on a teal panel — they want to darken the teal.
-
-      So try both sides and offer whichever needs the smaller perceptual move,
-      unless the user has explicitly picked a side.
-    */
-
-    /*
-      Suggesting is not cheap: each call sweeps hundreds of candidates and runs
-      CIEDE2000 on every one that clears the target. chooseFixTarget asks for
-      both sides, then renderFixes asks again for the winner — three sweeps per
-      render, and renderAll runs on every selection change and every option
-      toggle. Cache on the exact inputs; the answer is a pure function of them.
-    */
-    var suggestCache = {};
-    var suggestCacheKeys = [];
-
-    function suggestCached(base, other, target, howMany) {
-        var list = (typeof other[0] === 'number') ? [other] : other;
-        var key = C.toHex(base) + '>' +
-                  list.map(function (c) { return C.toHex(c); }).join('+') +
-                  '@' + target + 'x' + howMany;
-        if (suggestCache[key]) return suggestCache[key];
-
-        var result = C.suggest(base, other, target, howMany);
-        suggestCache[key] = result;
-        suggestCacheKeys.push(key);
-
-        // Bounded, so a long session cannot grow it without limit.
-        if (suggestCacheKeys.length > 60) {
-            delete suggestCache[suggestCacheKeys.shift()];
-        }
-        return result;
-    }
 
     /*
       Some fills must never be overwritten.
 
       A gradient or a pattern is not one colour, so writing a flat fill over it
-      does not adjust the artwork — it destroys it. The host refuses these too;
+      does not adjust the artwork, it destroys it. The host refuses these too;
       this is the panel knowing not to offer in the first place.
     */
     function refusesRecolour(layer) {
         return !!(layer && layer.kind && layer.kind !== 'solid');
     }
 
-    function chooseFixTarget(fg, against, target) {
-        if (!state.fixTargetAuto) return state.fixTarget;
+    /*
+      FOUR FIXES, AND THE DESIGNER PICKS WHICH.
 
-        var byText = suggestCached(fg, against, target, 1);
-        var byBackground = suggestCached(against[0], [fg], target, 1);
+      1.14 and earlier decided for you which colour should move: it tried both
+      sides and offered whichever needed the smaller change. That was right more
+      often than not and still wrong for anyone whose background was a brand
+      colour. Now the panel shows every direction at once, text darker, text
+      lighter, background darker, background lighter, each with the exact colour
+      it would write, and fills the smallest change blue. The quick path is
+      still one click. The other three are always there.
+    */
+    var CELLS = [
+        { key: 'fg-darker', id: 'fix-fg-darker', side: 'fg', dir: -1 },
+        { key: 'bg-darker', id: 'fix-bg-darker', side: 'bg', dir: -1 },
+        { key: 'fg-lighter', id: 'fix-fg-lighter', side: 'fg', dir: 1 },
+        { key: 'bg-lighter', id: 'fix-bg-lighter', side: 'bg', dir: 1 }
+    ];
 
-        if (!byText.length && !byBackground.length) return state.fixTarget;
-        if (!byText.length) return 'bg';
-        if (!byBackground.length) return 'fg';
+    var REASONS = {
+        white: ['Already white', 'nothing lighter'],
+        black: ['Already black', 'nothing darker'],
+        wrongway: ['Can’t pass', 'lowers contrast'],
+        gradient: ['Gradient', 'edit its stops'],
+        locked: ['Not editable', 'select it'],
+        opacity: ['Can’t pass', 'its opacity limits it']
+    };
 
-        return byBackground[0].deltaE < byText[0].deltaE ? 'bg' : 'fg';
+    /*
+      Four sweeps of a few thousand candidates each, with CIEDE2000 on every one
+      that passes, and renderAll runs on every poll that changes anything. Cache
+      on the exact inputs. A side that cannot render every colour (opacity,
+      blend) is computed fresh, since its limits depend on the whole payload.
+    */
+    var fixCache = {};
+    var fixCacheKeys = [];
+
+    function directional(base, other, target, dir, side) {
+        var canRender = reachablePredicateFor(side);
+        if (canRender) return C.directionalFix(base, other, target, dir, canRender);
+
+        var key = side + C.toHex(base) + '>' +
+                  other.map(function (c) { return C.toHex(c); }).join('+') +
+                  '@' + target + (dir < 0 ? 'd' : 'l');
+        if (fixCache[key]) return fixCache[key];
+        var result = C.directionalFix(base, other, target, dir, null);
+        fixCache[key] = result;
+        fixCacheKeys.push(key);
+        // Bounded, so a long session cannot grow it without limit.
+        if (fixCacheKeys.length > 80) delete fixCache[fixCacheKeys.shift()];
+        return result;
     }
 
-    function p2Foreground() {
-        return state.payload ? state.payload.foreground : null;
-    }
-    function p2Background() {
-        return state.payload ? state.payload.background : null;
+    /*
+      A side is writable when the panel KNOWS ITS OBJECT, and the object has a
+      plain fill. Whether the colour was eyedropped does not matter: select the
+      text, sample both colours to see the problem, then fix it, is the most
+      ordinary workflow there is. The cell names the object it will change.
+    */
+    function writableSide(side) {
+        var p = state.payload;
+        var layer = p && p.ok ? (side === 'fg' ? p.foreground : p.background) : null;
+        return !!(layer && layer.token) && !refusesRecolour(layer);
     }
 
-    function renderFixes(fg, bg, sizeClass, against, ratio) {
+    // The middle of the panel shows exactly one of four things.
+    function setZone(which) {
+        show(el('fix-grid'), which === 'grid');
+        show(el('pass-block'), which === 'pass');
+        show(el('message-block'), which === 'message');
+        show(el('pick-block'), which === 'pick');
+    }
+
+    // Picking takes over the middle until it is done, then gives it back.
+    function pickZoneActive() {
+        return !!(state.preview.live || state.preview.frozen);
+    }
+
+    function chooseZone(which) {
+        if (which) state.zoneWanted = which;
+        setZone(pickZoneActive() ? 'pick' : (state.zoneWanted || 'message'));
+    }
+
+    function showMessage(text, canRetry) {
+        setText('message', text);
+        show(el('btn-message-retry'), !!canRetry);
+        chooseZone('message');
+    }
+
+    /*
+      The target level, and the verdict at each level, in one control.
+
+      Pressed is the target. The tick or cross is whether the selection passes
+      there, so "would this pass AAA" is answered without switching.
+    */
+    function paintBadges(ratio, sizeClass) {
+        var levels = [['level-aa', 'AA'], ['level-aaa', 'AAA']];
+        for (var i = 0; i < levels.length; i++) {
+            var button = el(levels[i][0]);
+            var level = levels[i][1];
+            var on = state.level === level;
+            var measured = typeof ratio === 'number';
+            var passes = measured && C.meetsLevel(ratio, level, sizeClass);
+            button.className = 'badge' + (measured ? (passes ? ' pass' : ' fail') : '');
+            button.textContent = level + (measured ? (passes ? ' ✓' : ' ✕') : '');
+            button.setAttribute('aria-pressed', on ? 'true' : 'false');
+            button.setAttribute('aria-label', level + (measured ? (passes ? ', passes' : ', fails') : '') +
+                                (on ? ', the target' : ''));
+        }
+    }
+
+    function sizeWordShort(sizeClass) {
+        if (sizeClass === 'large') return 'Large';
+        if (sizeClass === 'graphic') return 'Icon';
+        return 'Body';
+    }
+
+    function renderGrid(fg, bg, sizeClass, against, ratio) {
         var target = C.requiredRatio(state.level, sizeClass);
-        var host = el('fixes');
-        show(el('fix-block'), true);
-
-        // Over a gradient the text has to clear the target against EVERY stop,
-        // so that whole list is what a candidate colour is judged against.
         if (!against || !against.length) against = [bg];
         if (typeof ratio !== 'number') ratio = C.contrastAgainstAll(fg, against);
 
         if (ratio >= target) {
-            /*
-              Nothing to fix, so nothing to show. A header reading "Fixes · click
-              to apply" over an empty row was the panel's answer to artwork that
-              is already fine — visual noise pretending to be an offer.
-            */
-            host.innerHTML = '';
             state.fixes = [];
-            setText('fix-target', '');
-            show(el('fix-block'), false);
+            state.bestFix = '';
+            var both = C.meetsLevel(ratio, 'AAA', sizeClass);
+            setText('pass-title', '✓ ' + (both ? 'Passes AA and AAA' : 'Passes ' + state.level));
+            setText('pass-note', state.undo ? 'Fixed. Undo puts it back.' : 'Nothing to change.');
+            show(el('btn-aim-higher'), !both && state.level === 'AA');
+            chooseZone('pass');
             return;
         }
 
-        /*
-          A side is writable when the panel KNOWS ITS OBJECT — nothing else.
-
-          This used to also require that the side's colour had not been
-          eyedropped, which turned out to block the most ordinary workflow there
-          is: select the text, sample both colours to see the problem, then fix
-          it. Nothing could be fixed at all, because both sides were "picked by
-          hand". The object was right there the whole time.
-
-          The hazard that guard was built for is real but different: a colour
-          sampled off a photo, written to whichever shape the host happened to
-          detect underneath, silently recolours something unrelated. The answer
-          to that is disclosure, not refusal — so the panel now names the object
-          it is about to change (see writeTargetLabel) and lets the designer
-          decide.
-        */
-        var canChangeBackground = !!(state.payload && state.payload.background &&
-                                     state.payload.background.token) &&
-                                  !refusesRecolour(state.payload.background);
-        var canChangeForeground = !!(state.payload && state.payload.foreground &&
-                                     state.payload.foreground.token) &&
-                                  !refusesRecolour(state.payload.foreground);
-
-        state.fixTarget = chooseFixTarget(fg, against, target);
-        if (state.fixTargetAuto) {
-            if (state.fixTarget === 'bg' && !canChangeBackground) state.fixTarget = 'fg';
-            if (state.fixTarget === 'fg' && !canChangeForeground) state.fixTarget = 'bg';
-        }
-
-        var writable = state.fixTarget === 'fg' ? canChangeForeground : canChangeBackground;
-        if (!writable) {
-            host.innerHTML = '';
-            state.fixes = [];
-            setText('fix-target', '');
-            setFixNote(state.fixTarget === 'bg' && gradientBackdrop()
-                ? 'The background is a gradient. There is no single fill to write. Change the text instead.'
-                : 'Nothing on this side can be recoloured. Select the artwork you want to change.', false);
-            return;
-        }
-
-        var layer = state.fixTarget === 'fg' ? p2Foreground() : p2Background();
-        var count = (layer && layer.tokens && layer.tokens.length) ? layer.tokens.length : 1;
-        var fgIsText = !!(p2Foreground() && p2Foreground().isText);
-        var sideWord = state.fixTarget === 'fg'
-            ? (fgIsText ? 'changing text' : 'changing artwork')
-            : 'changing background';
-
-        /*
-          The glyph is the affordance. Underlined text alone read as a label
-          nobody knew was clickable, so the panel's ability to recolour the
-          other side went unnoticed.
-        */
-        var targetButton = el('fix-target');
-        setText('fix-target', sideWord + (count > 1 ? ' · ' + count + ' objects' : '') + ' ⇄');
-        targetButton.title = state.fixTarget === 'fg'
-            ? 'Click to change the background instead'
-            : 'Click to change the ' + (fgIsText ? 'text' : 'artwork') + ' instead';
-
-        var base = state.fixTarget === 'fg' ? fg : bg;
-        var other = state.fixTarget === 'fg' ? against : [fg];
-
-        /*
-          ONE SWATCH PER WCAG RUNG, NOT FIVE SHADES OF ONE.
-
-          The strip used to aim at whichever single threshold the current level
-          and size implied, and offer five near-identical shades around it. From
-          1.3:1 with a 3:1 target you got five colours all landing near 3 — and
-          no way at all to ask for 4.5 or 7 without going into Settings and
-          changing the target level first.
-
-          Designers do not think in ratios; they think "this has to pass AA as
-          body text". So offer the ladder: the nearest colour that reaches 3:1,
-          the nearest that reaches 4.5:1, the nearest that reaches 7:1, each
-          labelled with what it satisfies. One click to any rung, from anywhere.
-        */
-        /*
-          SHOW THE SWATCHES ONLY WHEN THE SLIDER CANNOT HELP.
-
-          Measured over 3,504 failing pairs: the brightness slider alone reaches
-          AA for 78.6% of them, the swatches add 4.1% the slider cannot reach at
-          that hue (they move saturation too), and for the remaining 17.3%
-          nothing on this side works and the other colour has to change.
-
-          So for four cases in five the row was duplicating what the slider marks
-          already offer, in 34px of a 240px panel. Now it appears when it is the
-          only way through — which makes its presence information in itself.
-        */
-        var sliderReaches = C.snapBrightness(C.rgbToHsb(base), other, target,
-                                            reachablePredicate(state.fixTarget)) !== null;
-        if (sliderReaches) {
-            host.innerHTML = '';
-            state.fixes = [];
-            setText('fix-target', '');
-            show(el('fix-block'), false);
-            return;
-        }
-
-        state.fixes = C.suggestLadder(base, other, ratio);
-
-        /*
-          And a rung the object cannot RENDER is not on offer either.
-
-          suggestLadder works in rendered colour; applyFix has to solve back to
-          an authored fill. On black text at 50% over paper the ladder happily
-          proposed #757575 — a rendered target needing an authored value of -21,
-          which is not a colour. Marking it blocked is the same honesty the
-          slider zones now have.
-        */
-        var canRender = reachablePredicateFor(state.fixTarget);
-        if (canRender) {
-            for (var k = 0; k < state.fixes.length; k++) {
-                var rung = state.fixes[k];
-                if (rung.ok && !rung.met && !canRender(rung.rgb)) {
-                    rung.ok = false;
-                    rung.rgb = null;
-                    rung.hex = '';
+        var cells = [];
+        var best = null;
+        for (var i = 0; i < CELLS.length; i++) {
+            var spec = CELLS[i];
+            var cell = { key: spec.key, id: spec.id, side: spec.side, dir: spec.dir, ok: false };
+            if (!writableSide(spec.side)) {
+                cell.reason = (spec.side === 'bg' && gradientBackdrop()) ? 'gradient' : 'locked';
+            } else {
+                var base = spec.side === 'fg' ? fg : bg;
+                var other = spec.side === 'fg' ? against : [fg];
+                var r = directional(base, other, target, spec.dir, spec.side);
+                if (r.ok) {
+                    cell.ok = true;
+                    cell.rgb = r.rgb;
+                    cell.hex = r.hex;
+                    cell.ratio = r.ratio;
+                    cell.deltaE = r.deltaE;
+                    cell.shift = r.shift;
+                } else {
+                    cell.reason = r.reason;
+                    cell.best = r.best;
                 }
             }
+            if (cell.ok && (!best || cell.deltaE < best.deltaE)) best = cell;
+            cells.push(cell);
         }
 
-        host.innerHTML = '';
-        var reachable = 0;
-        for (var r = 0; r < state.fixes.length; r++) {
-            if (state.fixes[r].ok && !state.fixes[r].met) reachable++;
-        }
-        if (!reachable) {
+        state.fixes = cells;
+        state.bestFix = best ? best.key : '';
+        for (var j = 0; j < cells.length; j++) paintCell(cells[j], cells[j] === best, target);
+        chooseZone('grid');
+
+        if (!best) {
             /*
-              Over a gradient, "try the background" is advice the panel cannot
-              follow: a gradient has no single fill to write. And the reason no
-              text colour works is usually that the ramp passes through every
-              candidate somewhere along its length. Say that instead.
+              Over a gradient, "change the background" is advice the panel cannot
+              follow, and the reason no text colour works is usually that the
+              ramp passes through every candidate somewhere along its length.
             */
-            if (state.fixTarget === 'fg' && gradientBackdrop()) {
-                setFixNote('No single text colour clears ' + target + ':1 along this whole ' +
-                    'gradient. Shorten the ramp, or sample the part the text sits on.', false);
-            } else {
-                setFixNote('No shade of this colour reaches ' + target +
-                    ':1. Try changing the ' + (state.fixTarget === 'fg' ? 'background' : 'text') + ' instead.', false);
-            }
-            return;
+            setFixNote(gradientBackdrop()
+                ? 'No single text colour clears ' + target + ':1 along this whole gradient. ' +
+                  'Shorten the ramp, or sample the part the text sits on.'
+                : 'No single change reaches ' + target + ':1. Pick another colour, or change both.', false);
         }
+    }
 
-        state.fixes.forEach(function (fix, index) {
-            var button = document.createElement('button');
-            button.className = 'fix rung';
+    function paintCell(cell, isBest, target) {
+        var button = el(cell.id);
+        button.innerHTML = '';
+        var top = document.createElement('span');
+        top.className = 'l1';
+        var foot = document.createElement('span');
+        foot.className = 'l2';
+        var sideWord = cell.side === 'fg' ? 'Text' : 'Background';
+        var dirWord = cell.dir < 0 ? 'darker' : 'lighter';
 
-            var caption;
-            if (fix.met) {
-                // Already past this rung. Say so rather than offering a colour
-                // that would change the artwork without changing the verdict.
-                button.className += ' done';
-                button.disabled = true;
-                button.style.background = 'transparent';
-                caption = 'Already clears ' + fix.label + ' · ' + fix.who;
-            } else if (!fix.ok) {
-                /*
-                  Unreachable, and shown anyway. Hiding it made the ladder look
-                  like the tool had nothing further to offer, when the real
-                  answer is "not by moving this colour — move the other one".
-                */
-                button.className += ' blocked';
-                button.disabled = true;
-                button.style.background = 'transparent';
-                caption = fix.label + ' is out of reach for this colour · ' + fix.who;
-            } else {
-                button.style.background = fix.hex;
-                caption = fix.hex + ' · ' + C.displayRatio(fix.ratio) + ':1 · ' + fix.shift;
-                button.addEventListener('click', function () { applyFix(index); });
-            }
-
-            button.title = caption + ', ' + fix.sc;
-            button.setAttribute('aria-label',
-                (fix.met || !fix.ok ? '' : 'Apply ') + caption +
-                (fix.met || !fix.ok ? '' : ', reaches ' + fix.label + ' for ' + fix.who) +
-                '. ' + fix.sc + '.');
-
-            var top = document.createElement('span');
-            top.className = 'rung-ratio';
-            top.textContent = fix.met ? '✓' : (fix.ok ? C.displayRatio(fix.ratio) : '·');
-            // The label sits on the swatch, so it has to survive any colour.
-            top.style.color = fix.ok && !fix.met
-                ? C.toHex(C.readableInk(fix.rgb))
-                : '';
-            button.appendChild(top);
-
-            var foot = document.createElement('span');
-            foot.className = 'rung-label';
-            foot.textContent = fix.label;
-            button.appendChild(foot);
-
-            var describe = function () { setFixNote(rungNote(fix, ratio), false); };
-            button.addEventListener('mouseenter', describe);
-            button.addEventListener('focus', describe);
-
-            host.appendChild(button);
-        });
-
-        // Describe the lowest rung still worth taking, which is the one most
-        // people want and the cheapest visual change on offer.
-        for (var f = 0; f < state.fixes.length; f++) {
-            if (state.fixes[f].ok && !state.fixes[f].met) {
-                setFixNote(rungNote(state.fixes[f], ratio), false);
-                break;
-            }
+        if (cell.ok) {
+            var swatch = document.createElement('i');
+            swatch.className = 'sw';
+            swatch.style.background = cell.hex;
+            top.appendChild(swatch);
+            top.appendChild(document.createTextNode(cell.hex));
+            foot.textContent = cell.shift;
+            button.className = 'fix-cell' + (isBest ? ' best' : '');
+            button.setAttribute('aria-disabled', 'false');
+            button.title = sideWord + ' ' + dirWord + ' to ' + cell.hex + ', ' +
+                C.displayRatio(cell.ratio) + ':1, ' + cell.shift +
+                (isBest ? '. The smallest change.' : '.') +
+                ' Changes ' + writeTargetLabel(cell.side === 'fg' ? p2Layer('fg') : p2Layer('bg'), cell.side) + '.';
+        } else {
+            var words = REASONS[cell.reason] ||
+                ['Can’t pass', 'best ' + C.displayRatio(cell.best || 0) + ':1'];
+            top.textContent = words[0];
+            foot.textContent = words[1];
+            button.className = 'fix-cell off';
+            button.setAttribute('aria-disabled', 'true');
+            button.title = reasonTitle(cell, target);
         }
+        button.appendChild(top);
+        button.appendChild(foot);
+        button.setAttribute('aria-label', sideWord + ' ' + dirWord + '. ' + button.title);
+    }
+
+    function reasonTitle(cell, target) {
+        var side = cell.side === 'fg' ? 'text' : 'background';
+        var way = cell.dir < 0 ? 'darker' : 'lighter';
+        if (cell.reason === 'white') return 'The ' + side + ' is already white.';
+        if (cell.reason === 'black') return 'The ' + side + ' is already black.';
+        if (cell.reason === 'wrongway') {
+            return 'A ' + way + ' ' + side + ' moves toward the other colour, which only lowers contrast.';
+        }
+        if (cell.reason === 'gradient') {
+            return 'The background is a gradient, so there is no single fill to write. ' +
+                   'Edit its stops in Illustrator, or change the text.';
+        }
+        if (cell.reason === 'opacity') {
+            return 'Through this object’s opacity, no ' + way + ' ' + side + ' can render. ' +
+                   'Raise its opacity, or change the other colour.';
+        }
+        if (cell.reason === 'locked') {
+            return 'Nothing on this side can be recoloured. Select the artwork you want to change.';
+        }
+        return 'No ' + way + ' ' + side + ' reaches ' + target + ':1. The best is ' +
+               C.displayRatio(cell.best || 0) + ':1.';
+    }
+
+    function p2Layer(side) {
+        var p = state.payload;
+        if (!p) return null;
+        return side === 'fg' ? p.foreground : p.background;
+    }
+
+    /*
+      The short line in the tools row. Undo and Update take its place when they
+      have something to offer, and a picked colour puts the way back there.
+    */
+    function paintTools() {
+        var canUndo = !!state.undo;
+        var updateView = updater ? updater.view : null;
+        var updating = !!(updateView && updateView.phase !== 'idle' &&
+                          updateView.phase !== 'checking' && updateView.phase !== 'current' &&
+                          updateView.phase !== 'failed');
+        var backToArt = state.pinned && !canUndo;
+        // While picking, the tools row has one job: say how to stop.
+        var picking = pickZoneActive();
+        if (picking) { canUndo = false; backToArt = false; updating = false; }
+
+        show(el('btn-undo'), canUndo);
+        if (canUndo) {
+            setText('undo-label', state.undo.side === 'fg' ? 'Undo text' : 'Undo background');
+            el('btn-undo').title = 'Puts the ' + (state.undo.side === 'fg' ? 'text' : 'background') +
+                ' back to ' + state.undo.hex + '. Cmd/Ctrl+Z in Illustrator does the same.';
+        }
+        show(el('mode-chip'), backToArt);
+        show(el('btn-update'), updating && !canUndo && !backToArt);
+        show(el('hint'), !canUndo && !backToArt && !(updating));
+
+        var hint = '';
+        if (picking) hint = 'Esc cancels.';
+        else if (state.bestFix) hint = 'Blue is the smallest change.';
+        else if (state.fixes.length) hint = 'No single change passes.';
+        else if (state.payload && state.payload.ok) hint = 'Pick colors to check more.';
+        setText('hint', hint);
     }
 
     /*
@@ -1368,7 +1395,7 @@
         var name = (layer && layer.label) ? layer.label : 'the selection';
         // The side matters: a slider commits for its own side, which is not
         // necessarily whichever side the fix swatches are currently aimed at.
-        if (!side) side = state.fixTarget;
+        if (!side) side = 'fg';
         var sampled = side === 'fg' ? state.pickFg : state.pickBg;
         return sampled ? '“' + name + '” (colour was sampled)' : '“' + name + '”';
     }
@@ -1388,17 +1415,18 @@
     // -----------------------------------------------------------------------
 
     var SLIDER_IDS = {
-        fg: { h: 'fg-h', s: 'fg-s', b: 'fg-b', marks: 'fg-marks', note: 'fg-slider-note' },
-        bg: { h: 'bg-h', s: 'bg-s', b: 'bg-b', marks: 'bg-marks', note: 'bg-slider-note' }
+        fg: { b: 'fg-b', marks: 'fg-marks', note: 'fg-slider-note' },
+        bg: { b: 'bg-b', marks: 'bg-marks', note: 'bg-slider-note' }
     };
 
+    /*
+      Brightness only, on screen. Hue and saturation are held from the colour
+      the side last showed, so dragging brightness never drifts the hue.
+    */
+    var sliderHue = { fg: [0, 0], bg: [0, 0] };
+
     function sliderHsb(side) {
-        var ids = SLIDER_IDS[side];
-        return [
-            parseFloat(el(ids.h).value) || 0,
-            parseFloat(el(ids.s).value) || 0,
-            parseFloat(el(ids.b).value) || 0
-        ];
+        return [sliderHue[side][0], sliderHue[side][1], parseFloat(el(SLIDER_IDS[side].b).value) || 0];
     }
 
     // What the other side looks like, as the list this side has to work over.
@@ -1463,14 +1491,11 @@
 
         // Never fight the user's hand: a slider being dragged keeps its value.
         if (state.dragging !== side) {
-            el(ids.h).value = Math.round(hsb[0]);
-            el(ids.s).value = Math.round(hsb[1]);
+            sliderHue[side] = [hsb[0], hsb[1]];
             el(ids.b).value = Math.round(hsb[2]);
         }
 
         var enabled = !!target;
-        el(ids.h).disabled = !enabled;
-        el(ids.s).disabled = !enabled;
         el(ids.b).disabled = !enabled;
 
         if (!enabled) {
@@ -1655,6 +1680,7 @@
           note loses exactly the disclosure it exists to make.
         */
         var label = writeTargetLabel(target, side);
+        var before = artworkColour(side);
 
         setStatus('Applying…', 'busy');
         BRIDGE.call('wcagApply', [tokens.join(','), C.toHex(solved.rgb), fromHexOf(target)], function (res) {
@@ -1685,8 +1711,8 @@
             else { state.pickBg = null; show(el('marker-bg'), false); }
             if (!state.pickFg && !state.pickBg) { state.pinned = false; state.pickedFor = null; }
 
-            setFixNote('Set ' + label + ' to ' + hex +
-                       '. Cmd/Ctrl+Z undoes it.', true);
+            state.undo = before ? { side: side, rgb: before, hex: C.toHex(before) } : null;
+            setFixNote('Set ' + label + ' to ' + hex + '.', true);
             state.reload = true;
             setStatus('', '');
             paintPickButtons();
@@ -1697,7 +1723,7 @@
     function bindSliders() {
         ['fg', 'bg'].forEach(function (side) {
             var ids = SLIDER_IDS[side];
-            ['h', 's', 'b'].forEach(function (axis) {
+            ['b'].forEach(function (axis) {
                 var input = el(ids[axis]);
 
                 // `input` fires continuously while dragging: preview only.
@@ -1718,23 +1744,11 @@
         });
     }
 
-    function rungNote(fix, current) {
-        if (fix.met) return 'Already clears ' + fix.label + ' for ' + fix.who + '.';
-        if (!fix.ok) {
-            return 'Nothing in this colour reaches ' + fix.label +
-                   '. Change the ' + (state.fixTarget === 'fg' ? 'background' : 'text') + ' instead.';
-        }
-        var gain = fix.ratio - current;
-        return fix.hex + ' · ' + C.displayRatio(fix.ratio) + ':1 ' +
-            (gain >= 0 ? '↑ ' : '↓ ') + C.displayRatio(Math.abs(gain)) +
-            ' · ' + fix.shift + ' · ' + fix.who;
-    }
-
     /*
       Some notes have to outlive the next repaint.
 
       "Recoloured 47 objects. Cmd/Ctrl+Z undoes it." lived for about 300ms: the
-      apply set state.reload, the poll re-read the selection, and renderFixes
+      apply set state.reload, the poll re-read the selection, and the fix grid
       overwrote the note with a hover description. The one sentence that tells
       you what just happened to your artwork — and the one that says which fill
       was actually written on a transparent object — were both destroyed by the
@@ -1751,44 +1765,66 @@
     }
 
     /*
-      Swatches show RENDERED colours, but Illustrator stores the AUTHORED fill.
-      On a semi-transparent object those differ, so solve backwards before writing.
+      The colour the artwork itself holds on one side, as rendered, ignoring any
+      drag or pick. This is what Undo puts back.
     */
-    function applyFix(index) {
-        var fix = state.fixes[index];
-        // A met or unreachable rung has no colour to write. Its button is
-        // disabled, but a keyboard event can race a repaint and reach it.
-        if (!fix || !fix.ok || fix.met || !fix.rgb) return;
+    function artworkColour(side) {
+        var p = state.payload;
+        var layer = p2Layer(side);
+        if (!p || !p.ok || !layer || !layer.rgb) return null;
+        if (!state.useRendered) return layer.rgb.slice();
+        var pair = renderedPair();
+        return side === 'fg' ? pair.fg : pair.bg;
+    }
 
+    function applyFix(key) {
+        var fix = null;
+        for (var i = 0; i < state.fixes.length; i++) {
+            if (state.fixes[i].key === key) fix = state.fixes[i];
+        }
+        // A dashed cell has no colour to write. It is marked disabled, but a
+        // keyboard event can race a repaint and reach it.
+        if (!fix || !fix.ok || !fix.rgb) return;
+        applyColour(fix.side, fix.rgb, true);
+    }
+
+    function undoFix() {
+        var undo = state.undo;
+        if (!undo) return;
+        state.undo = null;
+        applyColour(undo.side, undo.rgb, false, true);
+    }
+
+    /*
+      Swatches show RENDERED colours, but Illustrator stores the AUTHORED fill.
+      On a semi-transparent object those differ, so solve backwards before
+      writing, inverting the SAME model the forward reading used.
+
+      On this file's own worked example (black text and a #808080 card in a
+      group at 65%) a one layer solve offered "#404040 · 4.56:1", wrote #060606
+      and produced #5D5D5D, worse than where it started. There is no fill that
+      reaches #404040 through a 65% group, and saying so is the only honest
+      answer.
+    */
+    function applyColour(side, rgb, remember, isUndo) {
+        var hex = C.toHex(rgb);
         var p = state.payload;
         if (!p || !p.ok) { setFixNote('Nothing selected to change.', true); return; }
 
-        var layer = state.fixTarget === 'fg' ? p.foreground : p.background;
+        var layer = p2Layer(side);
         if (!layer || !layer.token) {
-            setFixNote(state.fixTarget === 'fg'
+            setFixNote(side === 'fg'
                 ? 'No text object is linked.'
                 : 'No background shape was found, so there is nothing to recolour.', true);
             return;
         }
 
-        /*
-          Invert the SAME model the forward reading used.
-
-          This used to solve one layer, against the already-rendered background,
-          ignoring the shared container completely — wrong in two directions at
-          once. On this file's own worked example (black text and a #808080 card
-          in a group at 65%) it offered "#404040 · 4.56:1", wrote #060606 to the
-          artwork, and produced #5D5D5D: 2.90:1, worse than the 3.08 it started
-          from. There is no fill that reaches #404040 through a 65% group, and
-          saying so is the only honest answer.
-        */
         var alpha = state.useRendered ? C.unsharedAlphaOf(layer) : 1;
         var mode = state.useRendered ? C.unsharedBlendOf(layer) : 'normal';
 
         var solved = state.useRendered
-            ? C.solveForPair(fix.rgb, state.fixTarget, p.foreground, p.background,
-                             p.backdrops, p.shared, C.PAPER)
-            : C.solveAuthoredFill(fix.rgb, 1, 'normal', C.PAPER);
+            ? C.solveForPair(rgb, side, p.foreground, p.background, p.backdrops, p.shared, C.PAPER)
+            : C.solveAuthoredFill(rgb, 1, 'normal', C.PAPER);
 
         if (!solved.ok) {
             if (solved.reason === 'blend') {
@@ -1796,21 +1832,21 @@
             } else if (solved.reason === 'invisible') {
                 setFixNote('That object is almost fully transparent.', true);
             } else {
-                var container = (p.shared && p.shared.name)
-                    ? ' inside “' + p.shared.name + '”'
-                    : '';
-                setFixNote('No fill renders as ' + fix.hex + container +
-                    ' at ' + Math.round(alpha * 100) + '% opacity. Raise the opacity, ' +
-                    'or change the other colour instead.', true);
+                var container = (p.shared && p.shared.name) ? ' inside “' + p.shared.name + '”' : '';
+                setFixNote('No fill renders as ' + hex + container + ' at ' + Math.round(alpha * 100) +
+                    '% opacity. Raise the opacity, or change the other colour instead.', true);
             }
             return;
         }
 
-        /*
-          Send every object sharing this colour, not just one.
+        // What is there now, captured before the write, so Undo can put it back.
+        var before = remember ? artworkColour(side) : null;
+        var label = writeTargetLabel(layer, side);
 
-          Outlined text is a group of compound paths, one per letter. Applying to
-          a single token recoloured one letter — the bug seen in the field.
+        /*
+          Send every object sharing this colour, not just one. Outlined text is
+          a group of compound paths, one per letter; one token recoloured one
+          letter, the bug seen in the field.
         */
         var targets = (layer.tokens && layer.tokens.length) ? layer.tokens : [layer.token];
 
@@ -1822,21 +1858,22 @@
                 return;
             }
 
-            var what = res.objects > 1
-                ? ('Recoloured ' + res.objects + ' objects')
-                : 'Applied ' + fix.hex + ' to ' + writeTargetLabel(layer);
-            // Say it whenever the written fill differs from the target, not only
-            // when this item is transparent: a shared group's opacity changes the
-            // answer while the item's own alpha reads 100%.
-            if (C.toHex(solved.rgb) !== fix.hex) {
-                what += '. Fill set to ' + C.toHex(solved.rgb) +
-                        ' so it renders as ' + fix.hex;
+            var what;
+            if (isUndo) what = 'Put ' + label + ' back to ' + hex;
+            else if (res.objects > 1) what = 'Recoloured ' + res.objects + ' objects to ' + hex;
+            else what = 'Applied ' + hex + ' to ' + label;
+            // Say it whenever the written fill differs from the target: a shared
+            // group's opacity changes the answer while the item reads 100%.
+            if (C.toHex(solved.rgb) !== hex) {
+                what += '. Fill set to ' + C.toHex(solved.rgb) + ' so it renders as ' + hex;
             }
             if (res.skipped) what += '. Skipped ' + res.skipped;
 
-            setFixNote(what + '. Cmd/Ctrl+Z undoes it.', true);
+            state.undo = (remember && before) ? { side: side, rgb: before, hex: C.toHex(before) } : null;
+            setFixNote(what + '.', true);
             state.reload = true;    // the fill changed; re-read it on the next poll
             setStatus('', '');
+            paintTools();
         });
     }
 
@@ -1932,14 +1969,19 @@
       collapses the pane all the way, because the eyedropper button already says
       what the prompt said.
     */
+    /*
+      The loupe is a small circle now, with room for a glyph and no more. A
+      message worth keeping, such as the eyedropper timing out, goes to the
+      outcome line, where it outlives the picking view closing.
+    */
     function setPreviewEmpty(message, keep) {
         var node = el('snapshot-empty');
         if (!node) return;
-        var frame = el('snapshot-frame');
-        if (frame) frame.classList[message && keep ? 'add' : 'remove']('has-note');
         if (!message) { show(node, false); return; }
-        node.textContent = message;
+        node.textContent = message.length > 3 ? '…' : message;
+        node.title = message;
         show(node, true);
+        if (keep) setFixNote(message, true);
     }
 
     // ---- loupe loop --------------------------------------------------------
@@ -2259,12 +2301,16 @@
           to work would leave a screen-capture process launching several times a
           second for as long as the panel stayed open.
         */
-        if (now() - state.preview.startedAt > LOUPE_SESSION_MS) {
+        if (now() - state.preview.startedAt > (state.preview.sessionMs || LOUPE_SESSION_MS)) {
             stopLoupe(false);
             state.preview.mode = 'idle';
             state.picking = null;
             paintPickButtons();
-            setPreviewEmpty('Eyedropper timed out. Click it again', true);
+            var stepTwo = state.pickChain;
+            state.pickChain = false;
+            setPreviewEmpty(stepTwo
+                ? 'Stopped waiting for the background. Click the eyedropper to pick it.'
+                : 'Eyedropper timed out. Click it again', true);
             return;
         }
 
@@ -2423,6 +2469,7 @@
     }
 
     function cancelPicking() {
+        state.pickChain = false;
         stopLoupe(false);
         state.preview.seq++;          // orphan any render still in flight
         state.preview.mode = 'idle';
@@ -2444,9 +2491,7 @@
     }
 
     function idleMessage() {
-        // Short enough for one line in the collapsed strip. The old wording ran
-        // to two lines at 26px and read as clipped rather than compact.
-        return 'Eyedrop any colour on screen';
+        return '·';
     }
 
     // ---- image loading and drawing ----------------------------------------
@@ -2828,6 +2873,18 @@
         */
         state.lastSlot = slot;
         state.picking = null;
+
+        /*
+          The second step of the pair follows straight on. When the pair is done,
+          the picking view closes and the answer takes the middle again.
+        */
+        if (state.pickChain && slot === 'fg') {
+            renderAll();
+            armPick('bg', null);
+            return;
+        }
+        state.pickChain = false;
+        if (state.preview.frozen) cancelPicking();
         paintPickButtons();
         updateHint();
         renderAll();
@@ -2861,36 +2918,45 @@
       moved to where it belongs — a dot on the button whose colour you replaced.
     */
     function paintPickButtons() {
-        el('btn-pick-fg').classList.toggle('on', state.picking === 'fg');
-        el('btn-pick-bg').classList.toggle('on', state.picking === 'bg');
+        var fgSlot = el('btn-pick-fg');
+        var bgSlot = el('btn-pick-bg');
+        fgSlot.classList.toggle('on', state.picking === 'fg');
+        bgSlot.classList.toggle('on', state.picking === 'bg');
+        fgSlot.classList.toggle('done', !!state.pickFg && state.picking !== 'fg');
+        bgSlot.classList.toggle('done', !!state.pickBg && state.picking !== 'bg');
         el('btn-camera').classList.toggle('on', state.preview.live);
 
         paintPickDot('dot-fg', state.pickFg);
         paintPickDot('dot-bg', state.pickBg);
+        setText('slot-fg', state.pickFg ? 'Text ' + C.toHex(state.pickFg) : 'Text');
+        setText('slot-bg', state.pickBg ? 'Background ' + C.toHex(state.pickBg)
+                                        : (state.pickChain && state.picking === 'fg' ? 'Background next' : 'Background'));
 
+        var step = state.picking === 'fg' ? 'Click the text' :
+                   (state.picking === 'bg' ? 'Click the background' : 'Click a pixel to adjust');
+        setText('pick-step', step);
+
+        /*
+          AUTO IS A MODE. While either colour is one you picked by hand, the
+          way back to the artwork's own colours sits in the tools row, and says
+          where the picked colour came from.
+        */
         var overridden = !!(state.pickFg || state.pickBg);
         var chip = el('mode-chip');
-
-        chip.classList.toggle('on', !overridden);
-        chip.classList.toggle('off', overridden);
-        chip.textContent = 'Auto';
-        chip.disabled = false;
-
+        chip.textContent = 'Back to artwork colors';
         chip.title = overridden
             ? (describeOverride() + ' Click to go back to the artwork’s own colours.')
-            : 'Reading both colours from the artwork itself, colour-managed.';
+            : '';
+
+        chooseZone();
+        paintTools();
     }
 
     function paintPickDot(id, rgb) {
         var dot = el(id);
         if (!dot) return;
-        if (rgb) {
-            dot.style.background = C.toHex(rgb);
-            dot.classList.add('set');
-        } else {
-            dot.style.background = '';
-            dot.classList.remove('set');
-        }
+        dot.style.background = rgb ? C.toHex(rgb) : '';
+        dot.classList.toggle('set', !!rgb);
     }
 
     function describeOverride() {
@@ -2992,9 +3058,9 @@
               click went to Illustrator, changed the selection, picked nothing,
               and left no trace of why.
             */
-            node.appendChild(document.createTextNode(
-                (state.preview.pointerServer ? ' · click or ⏎ to lock ' : ' · ⏎ to lock ') +
-                (slot === 'text' ? 'text' : 'bg')));
+            // The instruction lives on its own line above, so the readout stays
+            // one short line that never reflows while tracking.
+            setText('pick-step', (state.preview.pointerServer ? 'Click the ' : 'Press ⏎ over the ') + slot);
             return;
         }
 
@@ -3008,7 +3074,7 @@
         // Idle, but holding a colour the user picked. Name the way out — the
         // Auto chip is the only release and nothing on screen said so.
         if (state.pinned) {
-            node.textContent = 'Using a picked colour · Esc or Auto releases it';
+            node.textContent = 'Using a picked colour · Esc releases it';
             return;
         }
 
@@ -3045,6 +3111,7 @@
         show(el('marker-bg'), false);
         state.picking = null;
         paintPickButtons();
+        updateHint();
         renderAll();
     }
 
@@ -3257,7 +3324,6 @@
                 if (realChange && state.sizeHinted) {
                     state.sizeHinted = false;
                     state.sizeMode = 'auto';
-                    paintSegment('seg-size', 'auto');
                 }
                 state.reload = false;
                 state.signature = res.sig;
@@ -3398,7 +3464,8 @@
             state.pickBg = null;
             state.pickSource = '';
         }
-        state.fixTargetAuto = true;
+        // A fix belongs to the artwork it was made on.
+        if (realChange) state.undo = null;
 
         if (!state.pinned) {
             show(el('marker-fg'), false);
@@ -3437,7 +3504,14 @@
               With Diagnose gone this is the one place a user can read it off
               when filing a bug, and it cannot name a build that is not running.
             */
-            if (ping.version) setText('panel-version', 'Version ' + ping.version);
+            if (ping.version) {
+                setText('panel-version', 'Umbra ' + ping.version);
+                var first = !state.version;
+                state.version = ping.version;
+                paintMenus();
+                // Now that the panel knows what it is, it can ask whether that is current.
+                if (first && updater) updater.check(false);
+            }
         });
 
         BRIDGE.call('wcagDocInfo', [], function (res) {
@@ -3468,29 +3542,6 @@
     // Wiring
     // -----------------------------------------------------------------------
 
-    function bindSegment(id, onPick) {
-        var group = el(id);
-        group.addEventListener('click', function (event) {
-            var button = event.target.closest('button');
-            if (!button) return;
-            paintSegment(id, button.getAttribute('data-value'));
-            onPick(button.getAttribute('data-value'));
-        });
-    }
-
-    // A segmented control is a radio group; say so, and keep it honest when the
-    // value is changed from somewhere else (the header chip, or a saved setting).
-    function paintSegment(id, value) {
-        var group = el(id);
-        if (!group) return;
-        var all = group.querySelectorAll('button');
-        for (var i = 0; i < all.length; i++) {
-            var on = all[i].getAttribute('data-value') === value;
-            all[i].classList[on ? 'add' : 'remove']('on');
-            all[i].setAttribute('aria-pressed', on ? 'true' : 'false');
-        }
-    }
-
     /*
       One setting, two places to change it.
 
@@ -3502,7 +3553,6 @@
         if (value !== 'AA' && value !== 'AAA') return;
         state.level = value;
         savePrefs();
-        paintSegment('seg-level', value);
         paintLevelSwitch();
         renderAll();
     }
@@ -3523,10 +3573,7 @@
         for (var i = 0; i < parts.length; i++) {
             var on = parts[i][3];
             var button = el(parts[i][0]);
-            if (button) {
-                button.className = 'level-opt' + (on ? ' on' : '');
-                button.setAttribute('aria-pressed', on ? 'true' : 'false');
-            }
+            if (button) button.setAttribute('aria-pressed', on ? 'true' : 'false');
             var col = el(parts[i][1]);
             if (col) col.className = on ? 'sel' : '';
             var head = el(parts[i][2]);
@@ -3540,101 +3587,325 @@
             (aaa ? '1.4.3, 1.4.6, 1.4.11' : '1.4.3, 1.4.11'));
     }
 
+    // -----------------------------------------------------------------------
+    // The panel menu, the right click menu, and updates
+    // -----------------------------------------------------------------------
+
+    var REPO_URL = 'https://github.com/primary-user/umbra-contrast-checker';
+
+    function xmlAttr(text) {
+        return String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+
+    function menuItem(id, label, checked, children) {
+        var open = '<MenuItem Id="' + xmlAttr(id) + '" Label="' + xmlAttr(label) + '" Enabled="true" Checked="' +
+                   (checked ? 'true' : 'false') + '"';
+        if (!children) return open + '/>';
+        return open + '>' + children.join('') + '</MenuItem>';
+    }
+
+    var SEPARATOR = '<MenuItem Label="---"/>';
+
+    /*
+      Everything that used to live behind the gear, in Illustrator's own panel
+      menu. It looks and behaves like every other panel's, checkmarks show what
+      is set, and the face of the panel keeps its room for the answer.
+    */
+    function buildFlyout() {
+        var size = [['auto', 'Auto'], ['normal', 'Body text'], ['large', 'Large text'], ['graphic', 'Icon or graphic']];
+        var medium = [['auto', 'Auto, from the document'], ['screen', 'Screen, in px'], ['print', 'Print, in pt']];
+        var items = [
+            menuItem('level-AA', 'Aim for AA', state.level === 'AA'),
+            menuItem('level-AAA', 'Aim for AAA', state.level === 'AAA'),
+            SEPARATOR,
+            menuItem('size', 'Treat text as', false, size.map(function (s) {
+                return menuItem('size-' + s[0], s[1], state.sizeMode === s[0]);
+            })),
+            menuItem('medium', 'Text sizes for', false, medium.map(function (m) {
+                return menuItem('medium-' + m[0], m[1], state.medium === m[0]);
+            })),
+            SEPARATOR,
+            menuItem('rendered', 'Measure what renders', state.useRendered),
+            menuItem('details', 'Show details', state.details),
+            SEPARATOR,
+            menuItem('update-daily', 'Check for updates daily', state.update.enabled !== false),
+            menuItem('update-now', 'Check for updates now', false),
+            SEPARATOR,
+            menuItem('help', 'How Umbra measures', false),
+            menuItem('site', 'Artchemy Labs', false),
+            menuItem('kofi', 'Support Umbra', false),
+            menuItem('about', 'About Umbra' + (state.version ? ' ' + state.version : ''), false)
+        ];
+        return '<Menu>' + items.join('') + '</Menu>';
+    }
+
+    function buildContextMenu() {
+        var bg = backgroundColour();
+        var fg = foregroundColour(bg);
+        var measured = !!((state.payload && state.payload.ok) || (state.pickFg && state.pickBg));
+        return JSON.stringify({ menu: [
+            { id: 'copy-fg', label: 'Copy text color' + (measured ? ' ' + C.toHex(fg) : ''), enabled: measured },
+            { id: 'copy-bg', label: 'Copy background color' + (measured && !gradientBackdrop() ? ' ' + C.toHex(bg) : ''),
+              enabled: measured && !gradientBackdrop() },
+            { id: 'copy-css', label: 'Copy both as CSS', enabled: measured && !gradientBackdrop() },
+            { label: '---' },
+            { id: 'pick', label: 'Pick colors', enabled: true },
+            { id: 'details', label: state.details ? 'Hide details' : 'Show details', enabled: true }
+        ] });
+    }
+
+    var lastFlyout = '';
+    var lastContext = '';
+
+    // Rebuilt only when something on them changed: each call crosses into the host.
+    function paintMenus() {
+        var flyout = buildFlyout();
+        if (flyout !== lastFlyout && BRIDGE.setFlyoutMenu && BRIDGE.setFlyoutMenu(flyout)) lastFlyout = flyout;
+        var context = buildContextMenu();
+        if (context !== lastContext && BRIDGE.setContextMenu && BRIDGE.setContextMenu(context, onMenu)) {
+            lastContext = context;
+        }
+    }
+
+    function openOrShow(url) {
+        var opened = BRIDGE.openExternal && BRIDGE.openExternal(url);
+        if (!opened) setFixNote(url, true);
+    }
+
+    function onMenu(id) {
+        var m = /^(level|size|medium)-(.+)$/.exec(id);
+        if (m && m[1] === 'level') { setLevel(m[2]); return; }
+        if (m && m[1] === 'size') {
+            state.sizeMode = m[2];
+            state.sizeHinted = false;   // chosen here, deliberately, so it is the user's setting
+            savePrefs();
+            renderAll();
+            return;
+        }
+        if (m && m[1] === 'medium') {
+            state.medium = m[2];
+            savePrefs();
+            renderAll();
+            return;
+        }
+
+        var bg = backgroundColour();
+        var fg = foregroundColour(bg);
+        switch (id) {
+        case 'rendered':
+            state.useRendered = !state.useRendered;
+            savePrefs();
+            renderAll();
+            break;
+        case 'details':
+            setDetails(!state.details);
+            break;
+        case 'update-daily':
+            if (updater) updater.setEnabled(state.update.enabled === false);
+            else state.update.enabled = state.update.enabled === false;
+            savePrefs();
+            paintMenus();
+            break;
+        case 'update-now':
+            if (updater) updater.check(true);
+            break;
+        case 'help': openOrShow(REPO_URL + '/blob/main/docs/how-it-works.md'); break;
+        case 'site': openOrShow('https://artchemylabs.com'); break;
+        case 'kofi': openOrShow('https://ko-fi.com/artchemylabs'); break;
+        case 'about': openOrShow(REPO_URL + '/releases'); break;
+        case 'copy-fg': copyText(C.toHex(fg), el('swatch-fg')); break;
+        case 'copy-bg': copyText(C.toHex(bg), el('swatch-bg')); break;
+        case 'copy-css':
+            copyText('color: ' + C.toHex(fg) + ';\nbackground-color: ' + C.toHex(bg) + ';', null);
+            break;
+        case 'pick': startPickPair(); break;
+        }
+    }
+
+    function setDetails(open) {
+        state.details = !!open;
+        savePrefs();
+        show(el('details'), state.details);
+        el('btn-details').setAttribute('aria-expanded', state.details ? 'true' : 'false');
+        el('btn-details').setAttribute('aria-label', state.details ? 'Hide details' : 'Show details');
+        el('btn-details').classList.toggle('open', state.details);
+        el('pair-chip').setAttribute('aria-expanded', state.details ? 'true' : 'false');
+        // The chevron points the way it will move.
+        var path = el('btn-details').querySelector('path');
+        if (path) path.setAttribute('d', state.details ? 'M4 10l4-4 4 4' : 'M4 6l4 4 4-4');
+        paintMenus();
+    }
+
+    /*
+      UPDATES.
+
+      Once a day, and only if it is left on, the panel asks GitHub whether a newer
+      release exists. All the deciding lives in update.js, where the tests can
+      reach it. This is the wiring to the browser, the host and the screen.
+    */
+    var updater = null;
+    var updateNoteTimer = null;
+
+    function hostPromise(fnName, args, pick) {
+        return new Promise(function (resolve) {
+            BRIDGE.call(fnName, args, function (res) { resolve(pick(res || {})); });
+        });
+    }
+
+    function startUpdater() {
+        var U = window.UmbraUpdate;
+        if (!U || typeof window.fetch !== 'function' || typeof Promise === 'undefined') return;
+        updater = U.createUpdater({
+            now: now,
+            isMac: function () { return BRIDGE.isMac(); },
+            current: function () { return state.version; },
+            fetchJson: function (url) {
+                return window.fetch(url, { headers: { Accept: 'application/vnd.github+json' } })
+                    .then(function (res) {
+                        if (!res.ok) throw new Error('HTTP ' + res.status);
+                        return res.json();
+                    });
+            },
+            openExternal: function (url) { return BRIDGE.openExternal(url); },
+            findDownload: function (prefix, since, size) {
+                return hostPromise('wcagFindDownload', [prefix, since, size],
+                    function (res) { return res.ok ? (res.path || '') : ''; });
+            },
+            readBase64: function (path) { return BRIDGE.readFileBase64(path); },
+            openFile: function (path) {
+                return hostPromise('wcagOpenDownload', [path], function (res) { return !!res.ok; });
+            },
+            subtle: (window.crypto && window.crypto.subtle) || null,
+            prefs: state.update,
+            savePrefs: savePrefs,
+            setTimeout: function (fn, ms) { return window.setTimeout(fn, ms); },
+            clearTimeout: function (t) { window.clearTimeout(t); },
+            onChange: paintUpdate
+        });
+    }
+
+    var UPDATE_LABELS = {
+        available: function (v) { return 'Update to ' + v.version; },
+        downloading: function (v) { return 'Downloading ' + v.version + '…'; },
+        verifying: function () { return 'Checking the file…'; },
+        opened: function () { return 'Restart Illustrator to finish'; },
+        missing: function () { return 'Show Downloads'; },
+        mismatch: function () { return 'Show Downloads'; }
+    };
+
+    function paintUpdate(view) {
+        var make = UPDATE_LABELS[view.phase];
+        var button = el('btn-update');
+        setText('update-label', make ? make(view) : '');
+        button.className = 'update-btn' + (view.phase === 'available' ? '' : ' quiet');
+        button.title = view.phase === 'available'
+            ? 'Umbra ' + view.version + ' is out. Downloads the signed file in your browser, ' +
+              'checks it, and opens it in your ZXP installer.'
+            : (view.phase === 'downloading' ? 'Click to stop waiting for the download.' : (view.message || ''));
+
+        setText('update-note', view.message || '');
+        show(el('update-note'), !!view.message);
+        // "You have the latest version" and "couldn't reach GitHub" are answers
+        // to a question, not standing state. Let them go after a while.
+        if (updateNoteTimer) { clearTimeout(updateNoteTimer); updateNoteTimer = null; }
+        if (view.phase === 'current' || view.phase === 'failed') {
+            updateNoteTimer = setTimeout(function () { show(el('update-note'), false); }, 8000);
+        }
+        if (view.message && (view.phase === 'current' || view.phase === 'failed' || view.phase === 'opened' ||
+                             view.phase === 'mismatch' || view.phase === 'missing')) {
+            announce(view.message);
+        }
+        paintTools();
+        paintMenus();
+    }
+
+    function onUpdateClick() {
+        if (!updater) return;
+        var phase = updater.view.phase;
+        if (phase === 'available') updater.install();
+        else if (phase === 'downloading') updater.cancel();
+        else if (phase === 'missing' || phase === 'mismatch') BRIDGE.call('wcagRevealDownloads', [], function () {});
+    }
+
+    /*
+      Copy a value. Only a real colour, or CSS made of real colours, ever goes on
+      the clipboard: the background hex reads "gradient" over a ramp, and that
+      word used to be copied as though it were a colour.
+    */
+    function copyText(value, node) {
+        if (!value || !/#[0-9A-Fa-f]{6}/.test(value) || /gradient/.test(value)) return;
+
+        var field = document.createElement('textarea');
+        field.value = value;
+        field.setAttribute('readonly', 'readonly');
+        field.style.position = 'fixed';
+        field.style.opacity = '0';
+        document.body.appendChild(field);
+
+        var done = false;
+        try {
+            field.select();
+            done = document.execCommand('copy');
+        } catch (e) {}
+        document.body.removeChild(field);
+
+        if (node) {
+            node.classList.add('copied');
+            setTimeout(function () { node.classList.remove('copied'); }, 900);
+        }
+        var shown = value.indexOf('\n') >= 0 ? 'CSS' : value;
+        setFixNote(done ? shown + ' copied' : 'Could not copy ' + shown, true);
+    }
+
+    function bindCopy(id, getValue) {
+        var node = el(id);
+        if (!node) return;
+        node.title = 'Click to copy this hex';
+        node.addEventListener('click', function () { copyText(getValue(), node); });
+    }
+
+    /*
+      PICK A PAIR, IN TWO STEPS.
+
+      One eyedropper, and it walks you through it: click the text, then the
+      background. Either slot can be clicked on its own to pick just that one.
+    */
+    function armPick(which, button) {
+        // Toggling off an already armed slot.
+        if (state.picking === which && state.preview.live) {
+            cancelPicking();
+            return;
+        }
+
+        /*
+          Switching slots is starting a new session, not continuing one. Without
+          stopping first, a second hold was taken while the first was never
+          given back, and the host kept live page item references indefinitely,
+          the same dangling handle exposure that crashed 1.9.0.
+        */
+        if (state.preview.live || state.preview.heldSelection) stopLoupe(false);
+
+        state.picking = which;
+        // The arming button keeps focus otherwise, and then Space would press it
+        // again instead of locking the colour.
+        try { if (button) button.blur(); } catch (e) {}
+        if (state.preview.frozen) state.preview.frozen = false;
+        clearCaptureNote();
+        state.preview.sessionMs = (which === 'bg' && state.pickChain) ? LOUPE_STEP_TWO_MS : LOUPE_SESSION_MS;
+        startLoupe(which);
+    }
+
+    function startPickPair() {
+        state.pickChain = true;
+        armPick('fg', el('btn-camera'));
+    }
+
     function wire() {
         /*
-          Options behave like a native Illustrator panel menu: a popover under
-          the gear, over the content, dismissed by clicking away or pressing Esc.
-        */
-        var focusBeforeOptions = null;
-
-        function setOptionsOpen(open) {
-            var wasOpen = !el('options').hidden;
-            show(el('options'), open);
-            show(el('options-scrim'), open);
-            el('btn-options').setAttribute('aria-expanded', open ? 'true' : 'false');
-
-            if (open) {
-                focusBeforeOptions = document.activeElement;
-                var first = el('options').querySelector('button, input, select');
-                if (first) { try { first.focus(); } catch (e) {} }
-                return;
-            }
-
-            /*
-              Put focus back where it came from.
-
-              Closing used to hide the popover and leave activeElement on BODY,
-              so the next Tab restarted at the top of the panel — WCAG 2.4.3, and
-              genuinely disorienting on a 240px panel with twenty controls.
-            */
-            if (wasOpen) {
-                var back = focusBeforeOptions || el('btn-options');
-                focusBeforeOptions = null;
-                try { back.focus(); } catch (e2) {
-                    try { el('btn-options').focus(); } catch (e3) {}
-                }
-            }
-        }
-
-        /*
-          Keep Tab inside the popover while it is open.
-
-          The scrim blocks the mouse and nothing blocks the keyboard, so nine
-          Tabs walked out to the controls behind it — including the eyedropper,
-          which could then be ARMED from behind a dialog the user cannot see
-          past, with Esc captured by the popover so the loupe could not be
-          cancelled. A screen grab running under a modal nobody knows is running.
-        */
-        function trapTab(event) {
-            if (event.key !== 'Tab' || el('options').hidden) return;
-
-            /*
-              `summary` is focusable and is none of the others — leaving it out
-              made the trap miscount which element was last, so Tab from the
-              disclosure walked straight past the boundary it is meant to hold.
-            */
-            var focusables = el('options').querySelectorAll(
-                'button, input, select, textarea, summary, [tabindex]:not([tabindex="-1"])');
-            var live = [];
-            for (var i = 0; i < focusables.length; i++) {
-                if (!focusables[i].hidden && focusables[i].offsetParent !== null) {
-                    live.push(focusables[i]);
-                }
-            }
-            if (!live.length) return;
-
-            var first = live[0];
-            var last = live[live.length - 1];
-            var here = document.activeElement;
-
-            if (event.shiftKey && (here === first || !el('options').contains(here))) {
-                event.preventDefault();
-                try { last.focus(); } catch (e) {}
-            } else if (!event.shiftKey && (here === last || !el('options').contains(here))) {
-                event.preventDefault();
-                try { first.focus(); } catch (e2) {}
-            }
-        }
-        document.addEventListener('keydown', trapTab, true);
-
-        el('btn-options').addEventListener('click', function () {
-            setOptionsOpen(el('options').hidden);
-        });
-        el('btn-options-close').addEventListener('click', function () {
-            setOptionsOpen(false);
-        });
-        el('options-scrim').addEventListener('click', function () {
-            setOptionsOpen(false);
-        });
-
-        /*
-          Where the pointer is relative to the panel.
-
-          `mouseover` rather than `mouseenter`: CEP panels can be entered without
-          a crossing event when the window is raised under a stationary pointer,
-          and mouseover fires on every move inside, so a missed enter repairs
-          itself on the next pixel of movement. `mouseout` with no relatedTarget
-          is the pointer leaving the document entirely.
+          Where the pointer is relative to the panel. The screen wide click
+          detector cannot tell "clicked the artwork" from "clicked a button in
+          this panel", so the panel's own DOM events tell it.
         */
         document.addEventListener('mouseover', function () {
             state.preview.overPanel = true;
@@ -3646,29 +3917,16 @@
             if (!e.relatedTarget) state.preview.overPanel = false;
         }, true);
         window.addEventListener('blur', function () {
-            // The panel losing focus means the click went somewhere else, which
-            // is exactly the case the screen detector is for.
             state.preview.overPanel = false;
         });
 
         /*
-          One keyboard handler, in priority order.
-
-          Enter and Space have to be intercepted while the loupe is live: the
-          button that armed it still has focus, so left alone the browser would
-          fire its click and disarm the very thing the user is trying to confirm.
+          One keyboard handler, in priority order. Enter and Space are taken
+          while the loupe is live, or the button that armed it would fire its
+          click and disarm the very thing the user is confirming.
         */
         document.addEventListener('keydown', function (e) {
             if (e.key === 'Escape') {
-                if (!el('options').hidden) { setOptionsOpen(false); return; }
-                /*
-                  Escalating, and in that order.
-
-                  Esc used to cancel a pick in progress and stop there, while the
-                  hint said "Esc clears" — it did not: the locked colours stayed,
-                  the chip stayed dimmed, and the only way back to the artwork's
-                  own colours was the Auto chip, which the hint never named.
-                */
                 if (state.preview.live || state.preview.frozen) {
                     e.preventDefault();
                     cancelPicking();
@@ -3690,129 +3948,65 @@
             }
         });
 
-        // Clicking the label lets the user override which colour moves.
-        el('fix-target').addEventListener('click', function () {
-            if (!state.fixes.length && state.fixTargetAuto) return;
-            state.fixTargetAuto = false;
-            state.fixTarget = state.fixTarget === 'fg' ? 'bg' : 'fg';
-            renderAll();
-        });
+        el('level-aa').addEventListener('click', function () { setLevel('AA'); });
+        el('level-aaa').addEventListener('click', function () { setLevel('AAA'); });
 
-        /*
-          TEXT AND BG ARE EYEDROPPERS. ONE PRESS, NOT TWO.
-
-          They always started the loupe — except when a frozen frame was being
-          held, where they set the slot and returned, leaving the user looking at
-          a stale still of somewhere they sampled a minute ago. Pressing the
-          button appeared to do nothing, so people pressed the eyedropper next,
-          and the tool taught them a two-step gesture it never needed.
-
-          Refining inside a held frame is still available, and is the thing it
-          was always meant to be: a click directly on the pixel in that frame.
-          Pressing Text or Bg means "start again on this slot".
-        */
-        function armSlot(which, button) {
-            // Toggling off an already-armed slot.
-            if (state.picking === which && state.preview.live) {
-                cancelPicking();
-                return;
-            }
-
-            /*
-              Switching slots is starting a new session, not continuing one.
-
-              The guard above only catches re-clicking the SAME slot, so clicking
-              Bg while Fg was armed fell straight through to startLoupe. That
-              cleared state.preview.heldSelection and immediately took a second
-              hold, and because releaseHeldSelection early-returns on that flag
-              the first hold was never given back. The host kept live page item
-              references in $.global.WCAG_HELD indefinitely, including across a
-              document close, which is the same dangling-handle exposure that
-              crashed 1.9.0 from the poll.
-            */
-            if (state.preview.live || state.preview.heldSelection) stopLoupe(false);
-
-            state.picking = which;
-
-            // The arming button keeps focus otherwise, and then Space would
-            // press it again instead of locking the colour.
-            try { if (button) button.blur(); } catch (e) {}
-
-            // A held frame is last week's news the moment a fresh pick is asked
-            // for. Drop it rather than inviting a click into it.
-            if (state.preview.frozen) state.preview.frozen = false;
-
-            startLoupe(which);
+        for (var i = 0; i < CELLS.length; i++) {
+            (function (spec) {
+                el(spec.id).addEventListener('click', function () {
+                    if (el(spec.id).getAttribute('aria-disabled') === 'true') return;
+                    applyFix(spec.key);
+                });
+            }(CELLS[i]));
         }
 
+        el('btn-aim-higher').addEventListener('click', function () { setLevel('AAA'); });
+        el('btn-undo').addEventListener('click', undoFix);
+        el('btn-update').addEventListener('click', onUpdateClick);
+        el('btn-message-pick').addEventListener('click', startPickPair);
+        el('btn-message-retry').addEventListener('click', function () {
+            state.readError = '';
+            state.reload = true;
+            showMessage('Reading the selection again…', false);
+            schedulePoll(0);
+        });
+
         el('btn-pick-fg').addEventListener('click', function () {
-            armSlot('fg', el('btn-pick-fg'));
+            state.pickChain = false;
+            armPick('fg', el('btn-pick-fg'));
         });
         el('btn-pick-bg').addEventListener('click', function () {
-            armSlot('bg', el('btn-pick-bg'));
+            state.pickChain = false;
+            armPick('bg', el('btn-pick-bg'));
+        });
+        el('mode-chip').addEventListener('click', clearSamples);
+
+        el('btn-camera').addEventListener('click', function () {
+            if (state.preview.live || state.preview.frozen) { cancelPicking(); return; }
+            startPickPair();
         });
 
-        el('mode-chip').addEventListener('click', clearSamples);
+        el('btn-details').addEventListener('click', function () { setDetails(!state.details); });
+        el('pair-chip').addEventListener('click', function () { setDetails(!state.details); });
+
         bindSliders();
-
-        /*
-          Click a swatch to copy its hex.
-
-          The number is right there and you almost always want it somewhere else
-          — a spec, a ticket, a stylesheet. Selecting it by hand is impossible
-          because the panel disables text selection to stop drag-selects while
-          picking, so without this the value is readable and unreachable.
-        */
         bindCopy('swatch-fg', function () { return el('hex-fg').textContent; });
         bindCopy('swatch-bg', function () { return el('hex-bg').textContent; });
 
-        // The eyedropper: start the loupe, defaulting to the background, which
-        // is what people are usually chasing on a gradient or a photo.
-        el('btn-camera').addEventListener('click', function () {
-            if (state.preview.live) { cancelPicking(); return; }
-            try { el('btn-camera').blur(); } catch (e) {}
-            clearCaptureNote();
-            startLoupe(state.picking || 'bg');
-        });
-
-        // Colour-managed alternative: ask Illustrator to render, and hold it.
-
+        // A click inside a held frame picks that exact pixel.
         el('snapshot').addEventListener('click', function (event) {
             if (!state.preview.frozen) return;
             var point = imagePixelAtEvent(event);
             if (!point) return;
-
             var hit = sampleImagePixel(point);
             if (!hit) return;
-
-            // A refining click goes back to the slot that was just filled.
             if (!state.picking) state.picking = state.lastSlot || 'bg';
             commitSample(hit, 'screen');
         });
 
-        bindSegment('seg-level', function (value) { setLevel(value); });
-        bindSegment('seg-medium', function (value) {
-            state.medium = value;
-            savePrefs();
-            renderAll();
-        });
-        bindSegment('seg-size', function (value) {
-            state.sizeMode = value;
-            state.sizeHinted = false;   // chosen here, deliberately, so it is the user's setting
-            savePrefs();
-            renderAll();
-        });
-
-        // The header switch and the popover's segmented control are two views
-        // of one setting; either must move the other.
-        el('level-aa').addEventListener('click', function () { setLevel('AA'); });
-        el('level-aaa').addEventListener('click', function () { setLevel('AAA'); });
-
         /*
           The footnote opens downward from the foot of the panel. In a docked
-          panel taller than its content that is off screen, so bring the
-          thresholds into view rather than leave the click looking like it did
-          nothing.
+          panel taller than its content that is off screen, so bring it into view.
         */
         var footnote = el('footnote');
         if (footnote) {
@@ -3822,82 +4016,22 @@
             });
         }
 
-        el('opt-rendered').addEventListener('change', function () {
-            state.useRendered = el('opt-rendered').checked;
-            savePrefs();
-            renderAll();
+        /*
+          Anything that leaves the panel opens in a real browser. Never an
+          <a href>: a CEP panel is a chrome-less webview, so a normal link
+          replaces the extension with a web page and leaves no way back.
+        */
+        el('btn-wcag-link').addEventListener('click', function () {
+            var url = 'https://www.w3.org/TR/WCAG22/#contrast-minimum';
+            var opened = BRIDGE.openExternal && BRIDGE.openExternal(url);
+            if (!opened) setText('spec-note', url);
         });
 
-        /*
-          Anything that leaves the panel, opened in a real browser.
-
-          Deliberately not an <a href>: a CEP panel is a chrome-less webview, so
-          a normal link replaces the extension with a web page and leaves no way
-          back. Outside CEP — the test harness — there is nothing to open, and
-          showing the URL beats failing silently.
-        */
-        // When no browser can be opened, the URL is shown beside the button that
-        // asked for it, so it can be copied by hand.
-        function bindExternal(id, url, noteId) {
-            el(id).addEventListener('click', function () {
-                var opened = BRIDGE.openExternal && BRIDGE.openExternal(url);
-                if (!opened) setText(noteId || 'doc-note', url);
-            });
-        }
-
-        bindExternal('btn-wcag-link', 'https://www.w3.org/TR/WCAG22/#contrast-minimum', 'spec-note');
-        bindExternal('btn-site', 'https://artchemylabs.com');
-        bindExternal('btn-kofi', 'https://ko-fi.com/artchemylabs');
+        if (BRIDGE.onFlyoutMenu) BRIDGE.onFlyoutMenu(onMenu);
 
         window.addEventListener('resize', function () {
             if (previewImage) drawPreview();
             else clearCanvas();
-        });
-    }
-
-    /*
-      Only a real colour goes on the clipboard.
-
-      #hex-bg reads "gradient" when the background is a ramp, and the copy
-      handler put that literal word on the clipboard with the confirmation
-      "gradient copied".
-    */
-    function bindCopy(id, getValue) {
-        var node = el(id);
-        if (!node) return;
-
-        node.setAttribute('role', 'button');
-        node.setAttribute('tabindex', '0');
-        node.title = 'Click to copy this hex';
-
-        function copy() {
-            var value = getValue();
-            // A hex, or nothing. #hex-bg reads "gradient" over a ramp, and that
-            // literal word was going on the clipboard as though it were a colour.
-            if (!value || !/^#[0-9A-Fa-f]{6}$/.test(value)) return;
-
-            var field = document.createElement('textarea');
-            field.value = value;
-            field.setAttribute('readonly', 'readonly');
-            field.style.position = 'fixed';
-            field.style.opacity = '0';
-            document.body.appendChild(field);
-
-            var done = false;
-            try {
-                field.select();
-                done = document.execCommand('copy');
-            } catch (e) {}
-            document.body.removeChild(field);
-
-            node.classList.add('copied');
-            setTimeout(function () { node.classList.remove('copied'); }, 900);
-            setFixNote(done ? value + ' copied' : 'Could not copy ' + value, true);
-        }
-
-        node.addEventListener('click', copy);
-        node.addEventListener('keydown', function (e) {
-            if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); copy(); }
         });
     }
 
@@ -3926,6 +4060,14 @@
             ratio: ratio,
             sizeClass: activeSizeClass(),
             fixes: state.fixes.length,
+            cells: state.fixes.map(function (c) {
+                return { key: c.key, ok: c.ok, hex: c.hex || '', reason: c.reason || '' };
+            }),
+            best: state.bestFix,
+            undo: state.undo ? state.undo.side + ' ' + state.undo.hex : '',
+            menu: onMenu,
+            flyout: buildFlyout(),
+            updater: updater,
             mode: state.preview.mode,
             live: !!state.preview.live,
             frozen: !!state.preview.frozen,
@@ -3953,6 +4095,8 @@
         if (!BRIDGE.available()) {
             setStatus('Not connected', 'err');
             setText('ratio-note', 'This panel must run inside Illustrator.');
+            setText('message', 'This panel must run inside Illustrator.');
+            setZone('message');
             return;
         }
 
@@ -3964,11 +4108,9 @@
           which reads as the tool changing its mind.
         */
         loadPrefs();
-        paintSegment('seg-level', state.level);
-        paintSegment('seg-size', state.sizeMode);
-        paintSegment('seg-medium', state.medium);
         paintLevelSwitch();
-        el('opt-rendered').checked = state.useRendered;
+        setDetails(state.details);
+        startUpdater();
 
         /*
           A panel reload does not reliably run beforeunload, so a pointer server

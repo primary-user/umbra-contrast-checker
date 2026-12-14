@@ -3,7 +3,7 @@
   "private": true,
   "description": "Tests for the Umbra Contrast Checker panel. Not shipped in the ZXP. run-render.js needs Playwright and skips cleanly without it.",
   "scripts": {
-    "test": "node run-hygiene.js && node run-color.js && node run-guards.js && node run-panel.js && node run-render.js"
+    "test": "node run-hygiene.js && node run-color.js && node run-guards.js && node run-panel.js && node run-update.js && node run-render.js"
   },
   "devDependencies": {
     "jsdom": "^24.0.0",

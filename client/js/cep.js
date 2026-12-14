@@ -1152,6 +1152,55 @@
         }
     }
 
+    /*
+      The panel menu, in the corner of the panel's tab, and the right click menu.
+
+      Native menus, the ones every other Illustrator panel uses, instead of a
+      gear and a popover of our own. setPanelFlyoutMenu takes the whole menu as
+      XML and is simply called again whenever a checkmark changes. Clicks arrive
+      as a CSXS event, whose data is an object in some builds and a JSON string
+      in others, so both are read.
+    */
+    function setFlyoutMenu(xml) {
+        var api = bridge();
+        if (!api || !api.invokeSync) return false;
+        try {
+            api.invokeSync('setPanelFlyoutMenu', xml);
+            return true;
+        } catch (e) {
+            return false;
+        }
+    }
+
+    function menuIdOf(event) {
+        var data = event ? event.data : null;
+        if (typeof data === 'string') {
+            try { data = JSON.parse(data); } catch (e) {
+                var m = /<menuId>([^<]*)<\/menuId>/.exec(data);
+                return m ? m[1] : '';
+            }
+        }
+        return (data && data.menuId) ? String(data.menuId) : '';
+    }
+
+    function onFlyoutMenu(handler) {
+        return onHostEvent('com.adobe.csxs.events.flyoutMenuClicked', function (event) {
+            var id = menuIdOf(event);
+            if (id) handler(id);
+        });
+    }
+
+    function setContextMenu(json, handler) {
+        var api = bridge();
+        if (!api || !api.invokeAsync) return false;
+        try {
+            api.invokeAsync('setContextMenuByJSON', json, function (id) { if (id) handler(String(id)); });
+            return true;
+        } catch (e) {
+            return false;
+        }
+    }
+
     root.CEP = {
         available: available,
         onHostEvent: onHostEvent,
@@ -1173,6 +1222,9 @@
         fileExists: fileExists,
         deleteFile: deleteFile,
         openExternal: openExternal,
+        setFlyoutMenu: setFlyoutMenu,
+        onFlyoutMenu: onFlyoutMenu,
+        setContextMenu: setContextMenu,
         isMac: isMac,
         setPlatform: setPlatform,
         hostEnvironment: hostEnvironment,

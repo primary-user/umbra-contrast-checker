@@ -32,12 +32,24 @@ helpers at boot.
 **It writes to your artwork.** Applying a fix sets fills on the objects sharing
 the measured colour. Every write is a single undo step.
 
-**It makes no network requests.** The panel loads nothing from the network, and
-the hygiene suite fails if a `<script src>` ever points at a remote host. The
-only outbound traffic is your browser opening a link you clicked in Settings.
+**It checks for updates, once a day, and you can turn that off.** The panel
+loads nothing from the network, and the hygiene suite fails if a
+`<script src>` ever points at a remote host. Its one request is an anonymous
+GET to GitHub's public releases API for this repository, at most once a day,
+and it sends nothing about you or your artwork. Turn it off with **Check for
+updates daily** in the panel menu.
 
-**It stores settings locally.** Target level, Medium, size override and rendered
-colour measurement go to the panel's own CEP scoped storage.
+**Update only ever opens a file it has checked.** Update hands the download to
+your own browser. The panel then waits for that exact file at that exact size
+in your Downloads folder, hashes it, and compares the SHA-256 with the one
+GitHub publishes for the release asset. Only a match is opened, and the host
+will only open a file named `UmbraContrastChecker-*.zxp` that sits directly in
+Downloads. A download from anywhere but this repository's releases is never
+offered.
+
+**It stores settings locally.** Target level, Medium, size override, rendered
+colour measurement, whether details are open and when it last checked for an
+update go to the panel's own CEP scoped storage.
 Nothing is sent anywhere.
 
 ## No debug port in a release

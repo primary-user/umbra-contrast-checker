@@ -489,12 +489,38 @@ function makeHost() {
     var lastWatch = '';
     var docStem = 'Sample Layout.ai#1';
 
+    // What GitHub says the latest release is. The current version by default,
+    // so nothing offers an update unless a test asks for one.
+    function releaseFor(tag) {
+        var base = 'https://github.com/primary-user/umbra-contrast-checker/releases/download/' + tag + '/';
+        return {
+            tag_name: tag, draft: false, prerelease: false,
+            html_url: 'https://github.com/primary-user/umbra-contrast-checker/releases/tag/' + tag,
+            assets: ['macOS', 'Windows'].map(function (p) {
+                return { name: 'UmbraContrastChecker-' + p + '.zxp', size: 135023,
+                         digest: 'sha256:' + new Array(65).join('a'),
+                         browser_download_url: base + 'UmbraContrastChecker-' + p + '.zxp' };
+            })
+        };
+    }
+    var release = releaseFor('v1.15.0');
+    var releaseOffline = false;
+    var fetches = [];
+    var downloads = [];
+
     function respond(fnName, args) {
         callCounts[fnName] = (callCounts[fnName] || 0) + 1;
         switch (fnName) {
+            case 'wcagFindDownload':
+                return { ok: true, path: '', folder: '/Users/<you>/Downloads' };
+            case 'wcagOpenDownload':
+                downloads.push(args[0]);
+                return { ok: true };
+            case 'wcagRevealDownloads':
+                return { ok: true };
             case 'wcagPing':
                 return {
-                    ok: true, version: '1.14.0', appVersion: '30.7.0',
+                    ok: true, version: '1.15.0', appVersion: '30.7.0',
                     hasDocument: scenario !== 'nodoc',
                     tempFolder: '/tmp',
                     os: 'Macintosh OS 26.5.2/64'
@@ -587,6 +613,18 @@ function makeHost() {
 
     return {
         install: function (win) {
+            /*
+              The releases API. Never the real network: the panel suite would
+              otherwise depend on GitHub being up, and on what was released last.
+            */
+            win.fetch = function (url) {
+                fetches.push(String(url));
+                if (releaseOffline) return Promise.reject(new Error('offline'));
+                return Promise.resolve({
+                    ok: true, status: 200,
+                    json: function () { return Promise.resolve(JSON.parse(JSON.stringify(release))); }
+                });
+            };
             win.__adobe_cep__ = {
                 evalScript: function (script, cb) {
                     var m = /^(\w+)\(([\s\S]*)\)$/.exec(script);
@@ -682,6 +720,10 @@ function makeHost() {
             };
         },
         setScenario: function (s) { scenario = s; sigCounter++; },
+        setRelease: function (tag) { release = releaseFor(tag); },
+        setOffline: function (off) { releaseOffline = !!off; },
+        fetches: function () { return fetches.slice(); },
+        openedDownloads: function () { return downloads.slice(); },
         getScenario: function () { return scenario; },
         applied: function () { return applied; },
         setApplyFailure: function (v) { failApply = v; },

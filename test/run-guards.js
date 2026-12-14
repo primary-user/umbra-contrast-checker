@@ -374,6 +374,10 @@ ok(/\$\.global\.WCAG_HELD = null;/.test(releaseFn),
     'the hold is forgotten on release, so it cannot be applied twice');
 ok(releaseFn.indexOf('$.global.WCAG_HELD = null') < releaseFn.indexOf('doc.selection = null'),
     'and forgotten BEFORE anything that can fail, not after it');
+ok(/typename\) === 'TextRange'\) \{\s*return toJson\(\{ ok: true, restored: 0, held: held\.length, skipped: 'editing text' \}\)/.test(releaseFn),
+    'a pick that leaves a text cursor keeps it: the old selection is not put back over someone typing');
+ok(releaseFn.indexOf("skipped: 'editing text'") < releaseFn.indexOf('doc.selection = null'),
+    'and that is decided before anything is deselected');
 ok(/WCAG_HELD_DOC/.test(HOST),
     'the document is recorded too: a screen-wide click can land in another window');
 ok(/heldDoc !== docKey\(doc\)/.test(releaseFn),

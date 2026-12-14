@@ -500,5 +500,38 @@ ok(Math.abs(fade[16].alpha-0.5)<0.001,'stop opacity is interpolated along with c
 ok(C.gradientSamples([{rgb:[9,9,9]}]).length===1,'a single stop is just that colour');
 ok(C.gradientSamples([]).length===0&&C.gradientSamples(null).length===0,'no stops, no samples, no throw');
 
+console.log('\n--- the fix grid: one side, one direction ---');
+(function(){
+  var W=C.fromHex('#FFFFFF'), T=C.fromHex('#0E8C82');
+  var tD=C.directionalFix(W,[T],4.5,-1), tL=C.directionalFix(W,[T],4.5,1);
+  var bD=C.directionalFix(T,[W],4.5,-1), bL=C.directionalFix(T,[W],4.5,1);
+  ok(bD.ok && bD.hex==='#0D857C' && bD.ratio>=4.5, 'white on teal: background darker is #0D857C', bD.hex);
+  ok(bD.shift==='barely visible', 'and it is barely visible', bD.shift);
+  ok(tD.ok && tD.ratio>=4.5 && C.relativeLuminance(tD.rgb)<C.relativeLuminance(W), 'text darker reaches 4.5 by going dark', tD.hex);
+  ok(tD.shift==='big change', 'which is a big change from white', tD.shift);
+  ok(!tL.ok && tL.reason==='white', 'white text cannot get lighter');
+  ok(!bL.ok && bL.reason==='wrongway', 'a lighter background only moves toward white text', bL.reason);
+  var aaa=C.directionalFix(W,[T],7,-1);
+  ok(!aaa.ok && aaa.reason==='unreachable' && Math.abs(aaa.best-5.09)<0.02, 'no text on that teal reaches 7, black tops out at 5.09', aaa.best);
+  var K=C.directionalFix([0,0,0],[C.fromHex('#333333')],4.5,-1);
+  ok(!K.ok && K.reason==='black', 'black text cannot get darker');
+  // Every passing answer really is darker or lighter, and really passes.
+  var honest=true;
+  var pairs=[['#777777','#FFFFFF'],['#1E2A44','#6B7280'],['#C13B37','#F4F4F4'],['#3A7BD5','#0B1F3A'],['#888888','#888888']];
+  for (var i=0;i<pairs.length;i++) for (var d=-1;d<=1;d+=2) {
+    var base=C.fromHex(pairs[i][0]), other=C.fromHex(pairs[i][1]);
+    var r=C.directionalFix(base,[other],4.5,d);
+    if(!r.ok) continue;
+    var moved=C.relativeLuminance(r.rgb)-C.relativeLuminance(base);
+    if((d<0&&moved>=0)||(d>0&&moved<=0)||C.contrastRatio(r.rgb,other)<4.5) honest=false;
+  }
+  ok(honest, 'every answer moves the way it says and passes');
+  var grad=[C.fromHex('#FFFFFF'),C.fromHex('#C9D6E3')];
+  var g=C.directionalFix(C.fromHex('#5A6B7D'),grad,4.5,-1);
+  ok(g.ok && C.contrastAgainstAll(g.rgb,grad)>=4.5, 'over a gradient the answer clears its worst point', g.hex);
+  var half=C.directionalFix(C.fromHex('#808080'),[[255,255,255]],4.5,-1,function(rgb){return C.rgbToHsb(rgb)[2]>=50;});
+  ok(!half.ok || C.rgbToHsb(half.rgb)[2]>=50, 'a brightness the object cannot render is never offered');
+})();
+
 console.log('\n'+pass+' passed, '+fail+' failed');
 if(fail) process.exitCode=1;

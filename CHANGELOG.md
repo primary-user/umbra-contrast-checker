@@ -1,5 +1,34 @@
 # Changelog
 
+## 1.15.0
+
+- **A new, smaller panel.** The face of the panel is now the answer and the
+  fixes. It shows the colours as a specimen, the ratio, and an AA and an AAA
+  badge that each show pass or fail and set your target. It is short enough to leave
+  docked open all day.
+- **Four fixes, and you pick which colour moves.** Text darker, text lighter,
+  background darker, background lighter. Each button shows the exact colour it
+  would apply and how big a change that is. The smallest change is blue. A
+  move that cannot pass is dashed and says why.
+- **Undo.** After a fix, an Undo button names the side it will put back.
+- **Details on demand.** The results table, both colours with a copy button,
+  and a brightness slider for each side open from the chevron or the colour
+  chip. Hue and saturation sliders are gone; the four fixes cover them.
+- **The eyedropper walks you through it.** One click asks for the text, then
+  the background, in a bigger loupe beside the instruction.
+- **Settings live in the panel menu.** Target level, text size, medium,
+  rendered colour, details and updates are in the menu at the top right of the
+  panel, like every other Illustrator panel. The gear is gone.
+- **Right click to copy.** Copy the text colour, the background, or both as
+  CSS.
+- **Update button.** Once a day Umbra asks GitHub whether a newer version is
+  out. If one is, an Update button appears. One click downloads it in your
+  browser, checks it against the release, and opens it in your ZXP installer.
+  You can turn the daily check off in the panel menu.
+- **Pasting into text works while picking.** A pick that lands in a text box
+  no longer pulls you out of it, and the eyedropper's second step stops on its
+  own after 15 seconds.
+
 ## 1.14.0
 
 - **Fast on real files.** On a 293 object flyer, reading one text frame took

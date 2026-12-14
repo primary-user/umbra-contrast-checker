@@ -147,7 +147,7 @@ function boot(pixel, keepPrefs) {
     }
     win.Image = FakeImage;
 
-    for (const file of ['js/color.js', 'js/cep.js', 'js/panel.js']) {
+    for (const file of ['js/color.js', 'js/cep.js', 'js/update.js', 'js/panel.js']) {
         try {
             win.eval(fs.readFileSync(path.join(CLIENT, file), 'utf8'));
         } catch (e) {
@@ -175,7 +175,7 @@ function closeAll() {
 const wait = (ms) => new Promise(r => setTimeout(r, ms));
 const txt = (doc, id) => (doc.getElementById(id) || {}).textContent;
 // The level the header switch shows as selected.
-const levelOn = (doc) => (doc.querySelector('.level-seg .level-opt.on') || {}).textContent;
+const levelOn = (doc) => { const b = doc.querySelector('.badge[aria-pressed="true"]'); return b ? b.getAttribute('data-value') : ''; };
 const click = (doc, id) => doc.getElementById(id).dispatchEvent(
     new (doc.defaultView.MouseEvent)('click', { bubbles: true })
 );
@@ -190,8 +190,17 @@ const clickCanvas = (win, doc, x, y) => doc.getElementById('snapshot').dispatchE
   "Auto" is a mode, not a label: it stays lit while the panel reads the artwork
   and dims the moment a colour is overridden by hand. These read that state.
 */
-const isAuto = (doc) => doc.getElementById('mode-chip').className.indexOf('on') >= 0;
-const overridden = (doc) => doc.getElementById('mode-chip').className.indexOf('off') >= 0;
+const isAuto = (doc) => doc.getElementById('mode-chip').hidden;
+const overridden = (doc) => !doc.getElementById('mode-chip').hidden;
+// Which of the four things the middle of the panel is showing.
+const zone = (doc) => ['fix-grid', 'pass-block', 'message-block', 'pick-block']
+    .filter(id => !doc.getElementById(id).hidden).join(',');
+const cell = (doc, key) => {
+    const b = doc.getElementById('fix-' + key);
+    return { off: b.getAttribute('aria-disabled') === 'true', best: b.className.indexOf('best') >= 0,
+             l1: b.querySelector('.l1') ? b.querySelector('.l1').textContent : '',
+             l2: b.querySelector('.l2') ? b.querySelector('.l2').textContent : '', title: b.title };
+};
 const dotSet = (doc, side) =>
     doc.getElementById('dot-' + side).className.indexOf('set') >= 0;
 const chipTip = (doc) => doc.getElementById('mode-chip').getAttribute('title') || '';
@@ -216,7 +225,8 @@ async function probe(win) {
     ok(doc.getElementById('status-dot').hidden && txt(doc, 'status-dot') === '',
         'a connected panel says nothing in the header, no green "live"',
         txt(doc, 'status-dot'));
-    ok(!doc.querySelector('.bar-title'), 'and the header carries no title; the panel tab names it');
+    ok(!doc.querySelector('.bar-title') && !doc.getElementById('btn-options'),
+        'and no title or gear on the face; settings live in the panel menu');
     ok(txt(doc, 'ratio') === '4.12', 'ratio reads 4.12 for white on teal', txt(doc, 'ratio'));
     ok(doc.getElementById('ratio').className.includes('fail'), 'ratio styled as failing');
     ok(txt(doc, 'hex-fg') === '#FFFFFF', 'foreground hex', txt(doc, 'hex-fg'));
@@ -230,97 +240,85 @@ async function probe(win) {
     ok(txt(doc, 'm-large-aaa') === '✕', 'large AAA fails');
     ok(txt(doc, 'm-graphic-aa') === '✓', 'graphic passes');
 
-    section('the rung swatches appear only when the slider cannot help');
+    section('four fixes, and you pick which colour moves');
     /*
-      Measured over 3,504 failing pairs: the brightness slider alone reaches AA
-      for 78.6% of them, the swatches add 4.1% the slider cannot reach at that
-      hue, and for 17.3% nothing on this side works at all.
-
-      So for four cases in five the row duplicated what the slider marks already
-      offer, in 34px of a 240px panel. White on teal is one of those: brightness
-      alone gets there, so the row stays away.
+      White text on #0E8C82 fails AA at 4.12. Two of the four moves can pass:
+      a slightly darker teal, or near black text. The other two cannot, and say
+      why, instead of disappearing.
     */
-    ok(doc.getElementById('fix-block').hidden === true,
-        'white on teal is reachable by brightness, so no swatches are shown');
-    ok(doc.querySelectorAll('#bg-marks .mark').length > 0,
-        'the slider carries the thresholds instead');
+    ok(zone(doc) === 'fix-grid', 'a failing pair shows the fix grid', zone(doc));
+    let c = cell(doc, 'bg-darker');
+    ok(!c.off && c.best && /#0D857C/.test(c.l1), 'background darker offers #0D857C, filled as the smallest change',
+        JSON.stringify(c));
+    ok(c.l2 === 'barely visible', 'and says how big a change that is', c.l2);
+    c = cell(doc, 'fg-darker');
+    ok(!c.off && !c.best && /#131313/.test(c.l1) && c.l2 === 'big change',
+        'text darker offers near black, and calls it a big change', JSON.stringify(c));
+    c = cell(doc, 'fg-lighter');
+    ok(c.off && c.l1 === 'Already white', 'text lighter is dashed: white cannot get lighter', JSON.stringify(c));
+    c = cell(doc, 'bg-lighter');
+    ok(c.off && /lowers contrast/.test(c.l2), 'background lighter says it would only lower contrast',
+        JSON.stringify(c));
+    ok(/smallest change/.test(txt(doc, 'hint')), 'the tools row says what blue means', txt(doc, 'hint'));
+    ok(doc.querySelectorAll('#bg-marks .mark').length > 0, 'and the details slider still carries the thresholds');
 
-    /*
-      Now a pair where brightness genuinely cannot do it: #B1548B pink on
-      #76318F purple, 1.73:1. No brightness of that pink clears AA against that
-      purple — the saturation is what has to move — so the swatches become the
-      only way through, and #FFA7DB at 4.53:1 is what they offer.
-    */
-    ({ win, doc, host, errors } = boot());
-    host.recolour('foreground', [0xB1, 0x54, 0x8B]);
-    host.recolour('background', [0x76, 0x31, 0x8F]);
-    await wait(1200);
-
-    ok(doc.getElementById('fix-block').hidden === false,
-        'when no brightness passes, the swatches appear');
-    let fixes = doc.querySelectorAll('#fixes .fix');
-    ok(fixes.length === 3, 'three rungs, one per WCAG threshold', String(fixes.length));
-
-    const rungLabels = [...fixes].map(f => f.querySelector('.rung-label').textContent);
-    ok(rungLabels.join(',') === '3:1,4.5:1,7:1', 'labelled with the thresholds themselves',
-        rungLabels.join(','));
-    ok(/No brightness passes/.test(doc.querySelector('.block-head span').textContent),
-        'and the header says why they are there',
-        doc.querySelector('.block-head span').textContent);
-
-    const blockedRungs = [...fixes].filter(f => f.className.indexOf('blocked') >= 0);
-    ok(blockedRungs.length > 0, 'unreachable rungs are marked, not dropped',
-        [...fixes].map(f => f.className).join(' | '));
-    ok(/1\.4\./.test(fixes[2].title), 'each citing its success criterion', fixes[2].title);
-
-    // Stay on the pink-on-purple pair: it is exactly the case where the rung
-    // swatches are the only route, so it is the right one to apply from.
-
-    section('applying a fix');
+    section('applying a fix, then undoing it');
     const applyBefore = host.applied().length;
-    const applicable = [...fixes].filter(b => !b.disabled);
-    ok(applicable.length > 0, 'there is a rung to apply', String(fixes.length));
-    applicable[0].dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
+    click(doc, 'fix-bg-darker');
     await wait(120);
-    ok(host.applied().length === applyBefore + 1, 'apply reached the host',
-        JSON.stringify(host.applied()));
-    const wrote = host.applied()[host.applied().length - 1];
-    /*
-      Asserted by SIDE, not token name. The host clears its registry and reissues
-      token names on every read, so a name is an implementation detail; which
-      side of the pair was written is the intent.
-    */
-    ok(wrote.side === 'foreground' || wrote.side === 'background',
-        'writing to one of the two objects the panel is measuring', wrote.side);
-    ok(/changing text/.test(txt(doc, 'fix-target'))
-        ? wrote.side === 'foreground' : wrote.side === 'background',
-        'and it is the side the label named',
-        txt(doc, 'fix-target') + ' -> ' + wrote.side);
-    ok(/Applied|Fill set|Set /.test(txt(doc, 'fix-note')), 'confirmation shown', txt(doc, 'fix-note'));
+    ok(host.applied().length === applyBefore + 1, 'apply reached the host', JSON.stringify(host.applied()));
+    let wrote = host.applied()[host.applied().length - 1];
+    ok(wrote.side === 'background', 'and wrote to the background, the side the button named', wrote.side);
+    ok(/Applied #0D857C/.test(txt(doc, 'fix-note')), 'confirmation names the colour', txt(doc, 'fix-note'));
+    ok(!doc.getElementById('btn-undo').hidden && /Undo background/.test(txt(doc, 'undo-label')),
+        'an Undo button names the side it will put back', txt(doc, 'undo-label'));
+    await wait(900);
+    ok(zone(doc) === 'pass-block' && /Passes AA/.test(txt(doc, 'pass-title')),
+        'once re-read it passes, and the middle says so', zone(doc) + ' ' + txt(doc, 'pass-title'));
+    ok(/Undo puts it back/.test(txt(doc, 'pass-note')), 'and points at Undo', txt(doc, 'pass-note'));
+    ok(!doc.getElementById('btn-aim-higher').hidden, 'with a way to aim for AAA from there');
+    click(doc, 'btn-undo');
+    await wait(120);
+    wrote = host.applied()[host.applied().length - 1];
+    ok(host.applied().length === applyBefore + 2 && wrote.side === 'background' && /0E8C82/i.test(JSON.stringify(wrote)),
+        'Undo writes the original teal back', JSON.stringify(wrote));
+    ok(doc.getElementById('btn-undo').hidden, 'and goes away once used');
 
-    section('fix target can be overridden by clicking the label');
-    // Still the pink-on-purple pair, because that is where the row is visible.
+    section('or move the text instead');
+    ({ win, doc, host, errors } = boot());
+    await wait(150);
+    click(doc, 'fix-fg-darker');
+    await wait(120);
+    wrote = host.applied()[host.applied().length - 1];
+    ok(wrote && wrote.side === 'foreground', 'text darker writes to the text', wrote && wrote.side);
+    ok(/Undo text/.test(txt(doc, 'undo-label')), 'and Undo says it will put the text back', txt(doc, 'undo-label'));
+
+    section('a dashed fix does nothing when clicked');
+    ({ win, doc, host, errors } = boot());
+    await wait(150);
+    const dashedBefore = host.applied().length;
+    click(doc, 'fix-fg-lighter');
+    await wait(80);
+    ok(host.applied().length === dashedBefore, 'no write for a move that cannot pass');
+
+    section('aim for AAA from a pass');
+    ({ win, doc, host, errors } = boot());
+    await wait(150);
+    click(doc, 'level-aaa');
+    await wait(60);
+    c = cell(doc, 'bg-darker');
+    ok(!c.off && /#0A645D/.test(c.l1), 'at AAA, background darker goes further, to #0A645D', JSON.stringify(c));
+    c = cell(doc, 'fg-darker');
+    ok(c.off && /5\.09/.test(c.l2), 'and text darker says even black only reaches 5.09', JSON.stringify(c));
+
+    section('pink on purple: when brightness alone is not enough, saturation moves');
     ({ win, doc, host, errors } = boot());
     host.recolour('foreground', [0xB1, 0x54, 0x8B]);
     host.recolour('background', [0x76, 0x31, 0x8F]);
     await wait(1200);
-    const startedOn = txt(doc, 'fix-target');
-    ok(/changing/.test(startedOn), 'the label names a side to begin with', startedOn);
-    click(doc, 'fix-target');
-    await wait(120);
-    ok(txt(doc, 'fix-target') !== startedOn, 'clicking it switches sides',
-        startedOn + ' -> ' + txt(doc, 'fix-target'));
-    /*
-      Whichever side is now targeted, the panel must still offer a route: either
-      swatches, or a brightness slider with a passing stretch on it. "Neither" is
-      the one state that would leave someone stuck with no next move.
-    */
-    const otherSide = /changing text/.test(txt(doc, 'fix-target')) ? 'fg' : 'bg';
-    const hasSwatches = doc.querySelectorAll('#fixes .fix').length > 0;
-    const hasZone = doc.querySelectorAll('#' + otherSide + '-marks .zone').length > 0;
-    ok(hasSwatches || hasZone,
-        'and the other side still has a route through — swatches or a passing stretch',
-        'swatches:' + hasSwatches + ' zone:' + hasZone);
+    const pinkProbe = await probe(win);
+    ok(pinkProbe.cells.some(x => x.ok), 'at least one of the four moves passes', JSON.stringify(pinkProbe.cells));
+    ok(pinkProbe.best !== '', 'and one is marked as the smallest', pinkProbe.best);
 
     section('large heading scenario (white on blue)');
     ({ win, doc, host, errors } = boot());
@@ -331,14 +329,14 @@ async function probe(win) {
     ok(txt(doc, 'ratio') === '8.04', 'ratio 8.04 for white on blue', txt(doc, 'ratio'));
     ok(doc.getElementById('ratio').className.includes('pass'), 'styled as passing');
     ok(/large text/.test(txt(doc, 'ratio-note')), 'detected as large text', txt(doc, 'ratio-note'));
-    ok(doc.querySelectorAll('#fixes .fix').length === 0, 'no fixes offered when already passing');
+    ok((await probe(win)).fixes === 0, 'no fixes offered when already passing');
     /*
       And the whole block goes away. A header reading "Fixes · click to apply"
       over an empty row is visual noise pretending to be an offer — the verdict
       above it already says the artwork is fine.
     */
-    ok(doc.getElementById('fix-block').hidden === true,
-        'and the Fixes block hides rather than sitting there empty');
+    ok(zone(doc) === 'pass-block' && /Passes AA and AAA/.test(txt(doc, 'pass-title')),
+        'the middle says it passes, at both levels', zone(doc) + ' ' + txt(doc, 'pass-title'));
 
     section('transparency: 50% black on 80% teal');
     ({ win, doc, host, errors } = boot());
@@ -348,10 +346,11 @@ async function probe(win) {
     ok(txt(doc, 'hex-bg') === '#3EA39B', 'background composited', txt(doc, 'hex-bg'));
     ok(txt(doc, 'hex-fg') === '#1F514D' || txt(doc, 'hex-fg') === '#1F524E', 'foreground composited over it', txt(doc, 'hex-fg'));
     const composited = txt(doc, 'ratio');
-    doc.getElementById('opt-rendered').checked = false;
-    doc.getElementById('opt-rendered').dispatchEvent(new win.Event('change', { bubbles: true }));
+    (await probe(win)).menu('rendered');
     await wait(30);
-    ok(txt(doc, 'hex-bg') === '#0E8C82', 'raw mode shows authored fill', txt(doc, 'hex-bg'));
+    ok(txt(doc, 'hex-bg') === '#0E8C82', 'raw mode, from the panel menu, shows the authored fill', txt(doc, 'hex-bg'));
+    ok(/Checked="false"[^>]*\/>|Measure what renders" Enabled="true" Checked="false"/.test((await probe(win)).flyout),
+        'and the menu item is unchecked');
     ok(txt(doc, 'ratio') !== composited, 'toggling rendered mode changes the ratio',
         composited + ' vs ' + txt(doc, 'ratio'));
 
@@ -389,9 +388,11 @@ async function probe(win) {
     */
     ok(txt(doc, 'hex-bg') === 'gradient',
         'the background swatch says gradient rather than a stop hex', txt(doc, 'hex-bg'));
-    ok(/linear-gradient/.test(doc.getElementById('swatch-bg').style.background),
+    ok(/linear-gradient/.test(doc.getElementById('hex-swatch-bg').style.background),
         'and paints the ramp',
-        doc.getElementById('swatch-bg').style.background);
+        doc.getElementById('hex-swatch-bg').style.background);
+    ok(/linear-gradient/.test(doc.getElementById('pair-chip').style.background),
+        'so does the specimen in the header');
 
     section('a gradient at partial opacity is not treated as opaque');
     /*
@@ -434,31 +435,19 @@ async function probe(win) {
       A colour that clears the dark end and fails the light one has solved
       nothing. Every suggestion is judged against the whole ramp.
     */
-    const gradRungs = [...doc.querySelectorAll('#fixes .fix')];
-    const gradLive = gradRungs.filter(b => !b.disabled);
-    const gradBlocked = gradRungs.filter(b => b.className.indexOf('blocked') >= 0);
-
+    const gradProbe = await probe(win);
+    const gradLive = gradProbe.cells.filter(x => x.ok);
     /*
-      On a white-to-near-black ramp NO single text colour clears any rung.
-
-      1.10.0 offered a mid-grey here as the 3:1 fix: 3.03 against white, 6.27
-      against the dark end. But a mid-grey's luminance lies between the two
-      ends, so the ramp passes through it and the "fix" vanishes partway along.
-      This test used to assert that one rung survived, which is to say it
-      asserted the false pass. Graded along the path, every rung is genuinely
-      impossible, and the panel says so instead of offering a shade that only
-      fixes the two ends.
+      On a white-to-near-black ramp NO single text colour clears AA anywhere
+      along it, and a gradient has no single fill to write, so the background
+      buttons say "Gradient" rather than offering one.
     */
-    ok(gradLive.length === 0, 'no rung survives the whole ramp', String(gradLive.length));
+    ok(gradLive.length === 0, 'no move survives the whole ramp', JSON.stringify(gradProbe.cells));
+    ok(cell(doc, 'bg-darker').l1 === 'Gradient' && cell(doc, 'bg-lighter').l1 === 'Gradient',
+        'the background buttons say it is a gradient', cell(doc, 'bg-darker').l1);
     ok(/No single text colour clears/.test(txt(doc, 'fix-note')),
         'and the panel says no single text colour clears the whole gradient',
         txt(doc, 'fix-note'));
-    /*
-      Not "try the background instead". That was the generic advice, and a
-      gradient is the one background the panel cannot write. Until gradients were
-      graded along their length this message was unreachable here, which is how
-      it went unnoticed.
-    */
     ok(!/changing the background/.test(txt(doc, 'fix-note')),
         'and does not send the user to a gradient fill it cannot write', txt(doc, 'fix-note'));
 
@@ -508,9 +497,9 @@ async function probe(win) {
     ok(txt(doc, 'ratio-note') === 'Not measured', 'says it was not measured', txt(doc, 'ratio-note'));
     ok(txt(doc, 'm-normal-aa') === '·', 'matrix is blank, not ticked', txt(doc, 'm-normal-aa'));
     ok(txt(doc, 'hex-bg') === '·', 'background swatch blank, not a fake white', txt(doc, 'hex-bg'));
-    ok(/gradient/i.test(doc.getElementById('notice').textContent),
-        'the notice names the gradient', doc.getElementById('notice').textContent);
-    ok(/eyedropper|sample/i.test(doc.getElementById('notice').textContent),
+    ok(zone(doc) === 'message-block' && /gradient/i.test(txt(doc, 'message')),
+        'the message names the gradient', txt(doc, 'message'));
+    ok(/eyedropper|sample/i.test(txt(doc, 'message')),
         'and says what to do about it');
 
     section('a placed image is an opaque stop, not a hole to see through');
@@ -526,10 +515,10 @@ async function probe(win) {
     await wait(900);
     ok(txt(doc, 'ratio') === '·', 'no ratio over a placed image', txt(doc, 'ratio'));
     ok(txt(doc, 'hex-bg') === '·', 'and no invented white background', txt(doc, 'hex-bg'));
-    ok(/placed image/i.test(doc.getElementById('notice').textContent),
-        'the notice names it as an image, not "something the panel can\'t read"',
-        doc.getElementById('notice').textContent);
-    ok(/eyedropper|sample/i.test(doc.getElementById('notice').textContent),
+    ok(/placed image/i.test(txt(doc, 'message')),
+        'the message names it as an image, not "something the panel can\'t read"',
+        txt(doc, 'message'));
+    ok(/eyedropper|sample/i.test(txt(doc, 'message')),
         'and points at the eyedropper');
 
     ({ win, doc, host, errors } = boot());
@@ -546,8 +535,7 @@ async function probe(win) {
     ok(txt(doc, 'hex-bg') !== '·', 'a colour was locked in', txt(doc, 'hex-bg'));
     ok(txt(doc, 'ratio') !== '·', 'a ratio appears once measurable', txt(doc, 'ratio'));
     ok(txt(doc, 'm-normal-aa') !== '·', 'matrix populates too', txt(doc, 'm-normal-aa'));
-    ok(overridden(doc), 'Auto dims once a colour is picked by hand',
-        doc.getElementById('mode-chip').className);
+    ok(overridden(doc), 'a way back to the artwork colours appears once a colour is picked by hand');
     ok(dotSet(doc, 'bg'), 'and the Bg button carries the colour it now holds');
     ok(!dotSet(doc, 'fg'), 'while the untouched side shows nothing');
 
@@ -555,7 +543,7 @@ async function probe(win) {
     ({ win, doc, host, errors } = boot());
     await wait(150);
     ok(!!doc.getElementById('btn-camera'), 'eyedropper button exists');
-    click(doc, 'btn-camera');
+    click(doc, 'btn-pick-bg');
     await wait(300);
 
     const calls = host.processCalls();
@@ -627,7 +615,7 @@ async function probe(win) {
     */
     ({ win, doc, host, errors } = boot('xy'));
     await wait(150);
-    click(doc, 'btn-camera');
+    click(doc, 'btn-pick-bg');
     await wait(400);
     const beforeMove = txt(doc, 'pick-hint');
     /*
@@ -656,7 +644,7 @@ async function probe(win) {
     click(doc, 'btn-pick-fg');           // measuring a text colour against the teal
     await wait(400);
     const readout = txt(doc, 'pick-hint');
-    ok(/^#[0-9A-F]{6} · \d+\.\d\d:1 · /.test(readout),
+    ok(/^#[0-9A-F]{6} · \d+\.\d\d:1$/.test(readout),
         'hex and live ratio, before Enter is pressed', readout);
     const liveSpan = doc.querySelector('#pick-hint .live-ratio');
     ok(!!liveSpan, 'the ratio is marked up so it can be coloured');
@@ -671,7 +659,7 @@ async function probe(win) {
     click(doc, 'btn-pick-fg');            // so a text pick has nothing to measure against
     await wait(400);
     const noPair = txt(doc, 'pick-hint');
-    ok(/^#[0-9A-F]{6} · click or ⏎/.test(noPair),
+    ok(/^#[0-9A-F]{6}$/.test(noPair),
         'the hex is shown but no ratio is fabricated', noPair);
     ok(!doc.querySelector('#pick-hint .live-ratio'),
         'and nothing is marked up as a verdict');
@@ -685,7 +673,7 @@ async function probe(win) {
     */
     ({ win, doc, host, errors } = boot('xy'));
     await wait(150);
-    click(doc, 'btn-camera');
+    click(doc, 'btn-pick-bg');
     await wait(400);
     host.setPointerLine('9000 9000 0 0 20000 20000');   // far outside the held frame
     await wait(120);
@@ -693,7 +681,7 @@ async function probe(win) {
     await wait(80);
     ok(/Catching up/.test(txt(doc, 'pick-hint')),
         'it says it is waiting rather than locking something wrong', txt(doc, 'pick-hint'));
-    ok(txt(doc, 'mode-chip') === 'Auto', 'and nothing was sampled', txt(doc, 'mode-chip'));
+    ok(isAuto(doc), 'and nothing was sampled');
 
     ok(/Catching up/.test(txt(doc, 'pick-hint')),
         'and the pending state survives the next redraw, so Enter looks heard',
@@ -713,7 +701,7 @@ async function probe(win) {
     */
     ({ win, doc, host, errors } = boot('xy'));
     await wait(150);
-    click(doc, 'btn-camera');
+    click(doc, 'btn-pick-bg');
     await wait(400);
 
     // Pointer leaves the held frame, then Enter, then it wanders somewhere else.
@@ -743,7 +731,7 @@ async function probe(win) {
     section('a pixel that never comes back gives up rather than hanging');
     ({ win, doc, host, errors } = boot('xy'));
     await wait(150);
-    click(doc, 'btn-camera');
+    click(doc, 'btn-pick-bg');
     await wait(400);
     host.setPointerLine('9000 9000 0 0 20000 20000 5');
     await wait(120);
@@ -763,7 +751,7 @@ async function probe(win) {
     */
     ({ win, doc, host, errors } = boot('xy'));
     await wait(150);
-    click(doc, 'btn-camera');
+    click(doc, 'btn-pick-bg');
     await wait(400);
     press(doc, 'Enter');
     await wait(80);
@@ -775,7 +763,7 @@ async function probe(win) {
     ok(isAuto(doc), 'samples cleared', doc.getElementById('mode-chip').className);
 
     host.setPointerServerBroken(true);     // keeps the next frame from arriving quickly
-    click(doc, 'btn-camera');
+    click(doc, 'btn-pick-bg');
     await wait(60);
     press(doc, 'Enter');                   // before any new frame exists
     await wait(80);
@@ -795,7 +783,7 @@ async function probe(win) {
     */
     ({ win, doc, host, errors } = boot());
     await wait(150);
-    click(doc, 'btn-camera');
+    click(doc, 'btn-pick-bg');
     await wait(400);
     const alive = await probe(win);
     ok(alive.pointerServer === 'fast', 'the fast path is live to begin with', alive.pointerServer);
@@ -814,7 +802,7 @@ async function probe(win) {
     ({ win, doc, host, errors } = boot());
     await wait(150);
     host.setPointerServerBroken(true);
-    click(doc, 'btn-camera');
+    click(doc, 'btn-pick-bg');
     await wait(1500);
     ok(doc.getElementById('snapshot-frame').className.includes('tracking'),
         'the loupe is still running');
@@ -836,7 +824,7 @@ async function probe(win) {
     */
     ({ win, doc, host, errors } = boot('xy'));
     await wait(150);
-    click(doc, 'btn-camera');
+    click(doc, 'btn-pick-bg');
     await wait(400);
     ok(isAuto(doc), 'nothing picked yet', doc.getElementById('mode-chip').className);
 
@@ -881,12 +869,12 @@ async function probe(win) {
     */
     ({ win, doc, host, errors } = boot('xy'));
     await wait(150);
-    click(doc, 'btn-camera');
+    click(doc, 'btn-pick-bg');
     await wait(400);
     ok(isAuto(doc), 'armed, nothing picked yet');
 
     // The pointer moving over the panel is what the real chrome reports.
-    doc.getElementById('btn-options').dispatchEvent(
+    doc.getElementById('btn-details').dispatchEvent(
         new win.MouseEvent('mouseover', { bubbles: true }));
     host.setPointerLine('100 100 0 0 1920 1080 60 1');   // button down, over the panel
     await wait(200);
@@ -914,7 +902,7 @@ async function probe(win) {
     */
     ({ win, doc, host, errors } = boot('xy'));
     await wait(150);
-    click(doc, 'btn-camera');
+    click(doc, 'btn-pick-bg');
     await wait(400);
     host.setPointerLine('100.5 100.5 0 0 1920 1080 70 0 5');   // baseline count
     await wait(200);
@@ -949,7 +937,8 @@ async function probe(win) {
     section('and that switch works');
     note.querySelector('.link-btn').dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
     await wait(80);
-    ok(doc.getElementById('opt-rendered').checked === false, 'rendered measurement is off');
+    ok(/Measure what renders" Enabled="true" Checked="false"/.test((await probe(win)).flyout),
+        'rendered measurement is off, and the panel menu shows it');
     ok(txt(doc, 'hex-fg') === '#FFFFFF', 'and the authored colour is measured',
         txt(doc, 'hex-fg'));
     ok(doc.getElementById('appearance-note').hidden,
@@ -961,61 +950,60 @@ async function probe(win) {
     ok(doc.getElementById('appearance-note').hidden,
         'ungrouped artwork says nothing', txt(doc, 'appearance-note'));
 
-    section('a rung out of reach is shown, not hidden');
+    section('a move out of reach is shown, not hidden');
     /*
-      Hiding an unreachable rung made the ladder look as though the tool had
-      nothing further to offer, when the real answer is "not by moving this
-      colour — move the other one". Near-black text on black: 7:1 cannot be
-      reached by any shade of the text, and saying so is the useful answer.
+      Hiding a direction that cannot pass would make the grid look as though
+      the tool had nothing further to offer. Each dashed button says why, in
+      words, and does nothing when clicked.
     */
-    ({ win, doc, host, errors } = boot());
-    /*
-      Pink on purple: brightness alone cannot clear AA at that hue, so the
-      swatch row is showing — and 7:1 is beyond anything a shade of that pink can
-      do against that purple, so it is the rung that has to say so.
-    */
-    host.recolour('foreground', [0xB1, 0x54, 0x8B]);
-    host.recolour('background', [0x76, 0x31, 0x8F]);
-    await wait(1200);
-
-    const rungs = doc.querySelectorAll('#fixes .fix');
-    ok(rungs.length === 3, 'all three rungs are present whatever the artwork', String(rungs.length));
-    const blocked = [...rungs].filter(r => r.className.indexOf('blocked') >= 0);
-    ok(blocked.length > 0, 'the unreachable ones are marked, not dropped',
-        [...rungs].map(r => r.className).join(' | '));
-    ok(blocked.every(r => r.disabled), 'and are not clickable');
-    ok(blocked[0].querySelector('.rung-ratio').textContent === '·',
-        'showing a dash rather than a number they cannot deliver',
-        blocked[0].querySelector('.rung-ratio').textContent);
-
-    blocked[0].dispatchEvent(new win.MouseEvent('mouseenter', { bubbles: true }));
-    await wait(40);
-    ok(/Change the/.test(txt(doc, 'fix-note')),
-        'and the note says what to do instead', txt(doc, 'fix-note'));
-
-    section('fix swatches say what each rung buys');
-    // Pink on purple again: the pair where the swatches are the route.
     ({ win, doc, host, errors } = boot());
     host.recolour('foreground', [0xB1, 0x54, 0x8B]);
     host.recolour('background', [0x76, 0x31, 0x8F]);
     await wait(1200);
-    const swatches = doc.querySelectorAll('#fixes .fix');
-    ok(swatches.length === 3, 'three rungs', String(swatches.length));
-    const labels = [];
-    swatches.forEach(function (b) {
-        const l = b.querySelector('.rung-label');
-        if (l) labels.push(l.textContent);
-    });
-    ok(labels.join(',') === '3:1,4.5:1,7:1', 'each names its threshold', labels.join(' '));
+    click(doc, 'level-aaa');
+    await wait(60);
+    const aaaCells = ['fg-darker', 'fg-lighter', 'bg-darker', 'bg-lighter'].map(k => cell(doc, k));
+    ok(aaaCells.length === 4 && aaaCells.every(x => x.l1 !== ''), 'all four moves are present whatever the artwork',
+        JSON.stringify(aaaCells));
+    const dashed = aaaCells.filter(x => x.off);
+    ok(dashed.length > 0, 'the unreachable ones are dashed, not dropped', JSON.stringify(aaaCells));
+    ok(dashed.every(x => /Can’t pass|Already|lowers|best/.test(x.l1 + ' ' + x.l2) && x.title.length > 10),
+        'each says why, and its tooltip says more', JSON.stringify(dashed));
 
-    const live = [...swatches].filter(b => !b.disabled);
-    const nums = live.map(b => b.querySelector('.rung-ratio').textContent);
-    ok(nums.every(function (l) { return /^\d+\.\d\d$/.test(l); }),
-        'and every actionable one carries the ratio it achieves', nums.join(' '));
-    ok(/↑|↓/.test(txt(doc, 'fix-note')),
-        'the note says how far it moves from where you are', txt(doc, 'fix-note'));
-    ok(/body text|Large text|icons/i.test(txt(doc, 'fix-note')),
-        'and who the rung is for', txt(doc, 'fix-note'));
+    section('every live fix says what it buys');
+    ({ win, doc, host, errors } = boot());
+    await wait(200);
+    const liveCells = ['fg-darker', 'bg-darker'].map(k => cell(doc, k));
+    ok(liveCells.every(x => /^#[0-9A-F]{6}$/.test(x.l1)), 'each shows the exact colour it writes',
+        liveCells.map(x => x.l1).join(' '));
+    ok(liveCells.every(x => /\d\.\d\d:1/.test(x.title)), 'and its tooltip gives the ratio it reaches',
+        liveCells.map(x => x.title).join(' | '));
+    ok(/teal panel/.test(cell(doc, 'bg-darker').title), 'and names the object it will change',
+        cell(doc, 'bg-darker').title);
+
+    section('the eyedropper walks you through the pair');
+    ({ win, doc, host, errors } = boot('xy'));
+    await wait(150);
+    click(doc, 'btn-camera');
+    await wait(400);
+    ok(zone(doc) === 'pick-block', 'picking takes over the middle of the panel', zone(doc));
+    ok(/Click the text/.test(txt(doc, 'pick-step')), 'step one asks for the text', txt(doc, 'pick-step'));
+    ok(/Background next/.test(txt(doc, 'slot-bg')), 'and says the background comes next', txt(doc, 'slot-bg'));
+    press(doc, 'Enter');
+    await wait(500);
+    ok(dotSet(doc, 'fg') && /^Text #/.test(txt(doc, 'slot-fg')), 'the text colour is locked and shown',
+        txt(doc, 'slot-fg'));
+    ok(/Click the background/.test(txt(doc, 'pick-step')), 'and step two starts by itself', txt(doc, 'pick-step'));
+    ok(zone(doc) === 'pick-block', 'still picking');
+    press(doc, 'Enter');
+    await wait(500);
+    ok(dotSet(doc, 'bg'), 'the background is locked too');
+    ok(zone(doc) !== 'pick-block', 'and the answer takes the middle back', zone(doc));
+    ok(overridden(doc) && /Back to artwork/.test(txt(doc, 'mode-chip')),
+        'with the way back to the artwork colours in the tools row', txt(doc, 'mode-chip'));
+    click(doc, 'mode-chip');
+    await wait(120);
+    ok(isAuto(doc), 'which hands both colours back');
 
     section('Esc cancels without picking anything');
     press(doc, 'Escape');
@@ -1032,7 +1020,7 @@ async function probe(win) {
     */
     ({ win, doc, host, errors } = boot('xy'));
     await wait(150);
-    click(doc, 'btn-camera');
+    click(doc, 'btn-pick-bg');
     await wait(300);
     press(doc, 'Enter');
     await wait(60);
@@ -1046,7 +1034,7 @@ async function probe(win) {
     host.setLoupePosition('0 0 0 0 128');
     host.setPointerLine('0 0 0 0 1920 1080');
     await wait(150);
-    click(doc, 'btn-camera');
+    click(doc, 'btn-pick-bg');
     await wait(400);
     press(doc, 'Enter');
     await wait(120);
@@ -1062,7 +1050,7 @@ async function probe(win) {
     */
     ({ win, doc, host, errors } = boot('xy'));
     await wait(150);
-    click(doc, 'btn-camera');
+    click(doc, 'btn-pick-bg');
     await wait(300);
     press(doc, 'Enter');
     await wait(60);
@@ -1071,24 +1059,15 @@ async function probe(win) {
     ok(lr <= 10 + 3 * 10 && lg <= 20 + 3 * 10,
         'the sampled coordinates lie inside the 4x4 source image', locked);
 
-    section('clicking inside the held frame refines the pick');
-    ok(/Click a pixel/.test(txt(doc, 'pick-hint')),
-        'the frozen frame invites a refining click', txt(doc, 'pick-hint'));
+    section('after a pick, the picking view closes and the answer shows');
     /*
-      Straight into the held frame — no button press first. The refining click
-      goes back to the slot it filled, which is the background here.
-
-      Derived rather than hard-coded, so changing the loupe's magnification does
-      not silently turn this into an assertion about a different pixel.
+      1.14 held the frozen frame open for a refining click, which kept the
+      answer off screen until Esc. Now the frame closes the moment the colour is
+      locked. To adjust, click the slot and pick again.
     */
-    const canvasW = doc.getElementById('snapshot').width;
-    const magnify = Math.max(2, Math.round(canvasW / 40));
-    const originX = Math.round(canvasW / 2 - 2.5 * magnify);
-    const originY = Math.round(92 / 2 - 2.5 * magnify);
-    clickCanvas(win, doc, originX + 1, originY + magnify + 1);
-    await wait(60);
-    ok(txt(doc, 'hex-bg') === '#0A1E1E',
-        'the click set the background colour from image pixel (0,1)', txt(doc, 'hex-bg'));
+    ok(zone(doc) !== 'pick-block', 'the middle shows the answer again', zone(doc));
+    ok(doc.getElementById('snapshot-frame').className.indexOf('tracking') < 0,
+        'and the loupe is not tracking', doc.getElementById('snapshot-frame').className);
 
     section('Text and Bg are eyedroppers, in one press');
     /*
@@ -1097,16 +1076,13 @@ async function probe(win) {
       pressed the eyedropper next and learned a two-step gesture the tool never
       required. A held frame is stale the moment a fresh pick is asked for.
     */
-    ok(doc.getElementById('snapshot-frame').className.indexOf('tracking') < 0,
-        'a frame is held, and not tracking', doc.getElementById('snapshot-frame').className);
-
     click(doc, 'btn-pick-fg');
     await wait(300);
     ok(doc.getElementById('snapshot-frame').className.indexOf('tracking') >= 0,
-        'pressing Text arms the loupe immediately, even over a held frame',
+        'pressing Text arms the loupe immediately',
         doc.getElementById('snapshot-frame').className);
-    ok(/lock text/.test(txt(doc, 'pick-hint')),
-        'and it is sampling into the text slot', txt(doc, 'pick-hint'));
+    ok(/the text$/.test(txt(doc, 'pick-step')),
+        'and it is sampling into the text slot', txt(doc, 'pick-step'));
 
     press(doc, 'Escape');
     await wait(80);
@@ -1114,14 +1090,11 @@ async function probe(win) {
     await wait(300);
     ok(doc.getElementById('snapshot-frame').className.indexOf('tracking') >= 0,
         'Bg does the same', doc.getElementById('snapshot-frame').className);
-    ok(/lock bg/.test(txt(doc, 'pick-hint')),
-        'into the background slot', txt(doc, 'pick-hint'));
+    ok(/the background$/.test(txt(doc, 'pick-step')),
+        'into the background slot', txt(doc, 'pick-step'));
     press(doc, 'Escape');
     await wait(60);
 
-    // The affordance itself: an eyedropper glyph inside each button.
-    ok(!!doc.querySelector('#btn-pick-fg .pick-tip') && !!doc.querySelector('#btn-pick-bg .pick-tip'),
-        'both buttons carry an eyedropper glyph, so the gesture is visible');
     const beforeStray = txt(doc, 'hex-fg');
     clickCanvas(win, doc, 210, 88);
     await wait(60);
@@ -1137,7 +1110,7 @@ async function probe(win) {
     section('a selection poll must not cancel a pick in progress');
     ({ win, doc, host, errors } = boot());
     await wait(150);
-    click(doc, 'btn-camera');
+    click(doc, 'btn-pick-bg');
     await wait(120);
     host.setScenario('blueHeading');       // forces a signature change mid-pick
     await wait(900);
@@ -1157,7 +1130,7 @@ async function probe(win) {
     */
     ({ win, doc, host, errors } = boot('xy'));
     await wait(150);
-    click(doc, 'btn-camera');
+    click(doc, 'btn-pick-bg');
     await wait(400);
     press(doc, 'Enter');
     await wait(80);
@@ -1194,11 +1167,11 @@ async function probe(win) {
     ok(txt(doc, 'ratio') === '·', 'no ratio for one colour and nothing to compare it to',
         txt(doc, 'ratio'));
     ok(txt(doc, 'ratio-note') === 'Not measured', 'and it says so', txt(doc, 'ratio-note'));
-    ok(!doc.getElementById('notice').hidden, 'a warning is still on screen');
-    ok(/One colour picked/i.test(doc.getElementById('notice').textContent),
-        'naming exactly what is missing', doc.getElementById('notice').textContent);
-    ok(/Sample the text/i.test(doc.getElementById('notice').textContent),
-        'and which half to go and get', doc.getElementById('notice').textContent);
+    ok(zone(doc) === 'message-block', 'a message takes the middle', zone(doc));
+    ok(/One colour picked/i.test(txt(doc, 'message')),
+        'naming exactly what is missing', txt(doc, 'message'));
+    ok(/Sample the text/i.test(txt(doc, 'message')),
+        'and which half to go and get', txt(doc, 'message'));
     ok(txt(doc, 'hex-bg') === pickedHex, 'the picked colour is still shown', txt(doc, 'hex-bg'));
     ok(txt(doc, 'hex-fg') === '·', 'and the missing half is shown as missing', txt(doc, 'hex-fg'));
 
@@ -1225,7 +1198,7 @@ async function probe(win) {
     await wait(900);
     ok(txt(doc, 'ratio') === '·', 'refuses to begin with', txt(doc, 'ratio'));
 
-    click(doc, 'btn-camera');
+    click(doc, 'btn-pick-bg');
     await wait(400);
     press(doc, 'Enter');
     await wait(120);
@@ -1235,9 +1208,9 @@ async function probe(win) {
     click(doc, 'mode-chip');
     await wait(80);
     ok(txt(doc, 'ratio') === '·', 'and releasing it refuses again', txt(doc, 'ratio'));
-    ok(!doc.getElementById('notice').hidden, 'with the gradient notice back');
-    ok(/gradient/i.test(doc.getElementById('notice').textContent),
-        'naming the reason', doc.getElementById('notice').textContent);
+    ok(zone(doc) === 'message-block', 'with the gradient message back', zone(doc));
+    ok(/gradient/i.test(txt(doc, 'message')),
+        'naming the reason', txt(doc, 'message'));
 
     section('Esc releases a picked colour, and says so');
     /*
@@ -1246,28 +1219,24 @@ async function probe(win) {
       the Auto chip, which the hint never named — so the way out of a hand-picked
       reading was undiscoverable and the label was a lie.
 
-      Esc escalates instead: the first closes the held frame, the second hands
-      the colours back.
+      Now the frame closes on its own once the colour is locked, so Esc goes
+      straight to handing the colours back, and the tools row names the way out
+      in the meantime.
     */
     ({ win, doc, host, errors } = boot('xy'));
     await wait(150);
-    click(doc, 'btn-camera');
+    click(doc, 'btn-pick-bg');
     await wait(400);
     press(doc, 'Enter');
     await wait(120);
     ok(overridden(doc), 'a colour is picked');
 
-    press(doc, 'Escape');
-    await wait(100);
-    ok(overridden(doc), 'the first Esc closes the held frame and keeps the colour',
-        doc.getElementById('mode-chip').className);
-    ok(/Esc or Auto releases/.test(txt(doc, 'pick-hint')),
-        'and now the panel names the way out', txt(doc, 'pick-hint'));
+    ok(/Back to artwork colors/.test(txt(doc, 'mode-chip')) && !doc.getElementById('mode-chip').hidden,
+        'the tools row names the way out', txt(doc, 'mode-chip'));
 
     press(doc, 'Escape');
     await wait(100);
-    ok(isAuto(doc), 'the second hands the colours back to the artwork',
-        doc.getElementById('mode-chip').className);
+    ok(isAuto(doc), 'Esc hands the colours back to the artwork');
     ok(!dotSet(doc, 'bg'), 'and the button stops carrying one');
 
     section('sampling a colour does not block fixing the artwork');
@@ -1339,36 +1308,25 @@ async function probe(win) {
         'and the note flags that the colour did not come from that object',
         txt(doc, 'fix-note'));
 
-    section('a refining click goes back to the slot it filled');
-    /*
-      INSTALL.md tells the user to press Enter and then click to correct a pixel.
-      Sending that click to the background regardless overwrote the wrong colour
-      and produced a ratio between two pixels that were never text and
-      background at all.
-    */
+    section('picking one slot leaves the other alone');
     ({ win, doc, host, errors } = boot('xy'));
     await wait(150);
+    const untouchedBg = txt(doc, 'hex-bg');
     click(doc, 'btn-pick-fg');
     await wait(300);
     press(doc, 'Enter');
-    await wait(60);
-    const lockedFg = txt(doc, 'hex-fg');
-    const untouchedBg = txt(doc, 'hex-bg');
-    ok(lockedFg === '#1E281E', 'Enter locked the text colour', lockedFg);
-    clickCanvas(win, doc, 100, 40);
-    await wait(60);
-    ok(txt(doc, 'hex-fg') !== lockedFg, 'the refining click moved the text colour',
-        txt(doc, 'hex-fg'));
-    ok(txt(doc, 'hex-bg') === untouchedBg,
-        'and left the background exactly where it was',
+    await wait(80);
+    ok(txt(doc, 'hex-fg') === '#1E281E', 'Enter locked the text colour', txt(doc, 'hex-fg'));
+    ok(txt(doc, 'hex-bg') === untouchedBg, 'and left the background where it was',
         txt(doc, 'hex-bg') + ' was ' + untouchedBg);
+    ok(zone(doc) !== 'pick-block', 'one slot is one step: the answer shows straight away', zone(doc));
     press(doc, 'Escape');
 
     section('macOS blocking the screen grab is named, not guessed at');
     ({ win, doc, host, errors } = boot());
     await wait(150);
     host.setScreenBlocked(true);
-    click(doc, 'btn-camera');
+    click(doc, 'btn-pick-bg');
     await wait(1400);
     const blockedMsg = txt(doc, 'capture-note');
     ok(/Screen Recording/i.test(blockedMsg),
@@ -1389,7 +1347,7 @@ async function probe(win) {
     ({ win, doc, host, errors } = boot());
     await wait(150);
     host.setHelperMissing(true);
-    click(doc, 'btn-camera');
+    click(doc, 'btn-pick-bg');
     await wait(1400);
     const missingMsg = txt(doc, 'capture-note');
     ok(!/Screen Recording/i.test(missingMsg),
@@ -1401,7 +1359,7 @@ async function probe(win) {
     ({ win, doc, host, errors } = boot());
     await wait(150);
     host.setScreenBlocked(true);
-    click(doc, 'btn-camera');
+    click(doc, 'btn-pick-bg');
     await wait(120);
     ok(doc.getElementById('capture-note').hidden === true,
         'nothing shouted after the first miss', txt(doc, 'capture-note'));
@@ -1410,12 +1368,12 @@ async function probe(win) {
     ({ win, doc, host, errors } = boot());
     await wait(150);
     host.setScreenBlocked(true);
-    click(doc, 'btn-camera');
+    click(doc, 'btn-pick-bg');
     await wait(1400);
     ok(/Screen Recording/i.test(txt(doc, 'capture-note')), 'the error appears',
         txt(doc, 'capture-note'));
     host.setScreenBlocked(false);
-    click(doc, 'btn-camera');
+    click(doc, 'btn-pick-bg');
     await wait(400);
     ok(doc.getElementById('capture-note').hidden === true,
         'a working grab clears the screen error', txt(doc, 'capture-note'));
@@ -1426,7 +1384,7 @@ async function probe(win) {
     ({ win, doc, host, errors } = boot());
     await wait(150);
     host.setProcessMissing(true);
-    click(doc, 'btn-camera');
+    click(doc, 'btn-pick-bg');
     await wait(1400);
     const noProc = txt(doc, 'capture-note');
     // Plain language on screen; the raw reason never reaches the user.
@@ -1495,20 +1453,21 @@ async function probe(win) {
     ok(lastApply && lastApply.tokens.length === 47,
         'all 47 tokens sent to the host, not one',
         lastApply ? String(lastApply.tokens.length) : 'none');
-    ok(/undoes it/.test(txt(doc, 'fix-note')), 'and undo is named', txt(doc, 'fix-note'));
+    ok(!doc.getElementById('btn-undo').hidden && /Undo text/.test(txt(doc, 'undo-label')),
+        'and Undo is offered for it', txt(doc, 'undo-label'));
 
     // The same guarantee through the swatch route, when it is on offer.
-    const olFixes = [...doc.querySelectorAll('#fixes .fix')].filter(b => !b.disabled);
-    if (olFixes.length) {
+    const olBest = (await probe(win)).best;
+    if (olBest) {
         const beforeOl = host.applied().length;
-        olFixes[0].dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
+        click(doc, 'fix-' + olBest);
         await wait(120);
         const viaSwatch = host.applied()[host.applied().length - 1];
         ok(host.applied().length === beforeOl + 1 && viaSwatch.tokens.length === 47,
-            'and a rung swatch sends all 47 too',
+            'and a fix button sends all 47 too',
             viaSwatch ? String(viaSwatch.tokens.length) : 'none');
     } else {
-        ok(true, 'brightness alone reaches the target here, so no swatches are needed');
+        ok(true, 'the slider already made it pass, so no fix is on offer');
     }
 
     section('a group opacity is applied to the pair, once');
@@ -1547,13 +1506,13 @@ async function probe(win) {
     click(doc, 'level-aaa');
     await wait(120);
     ok(levelOn(doc) === 'AAA', 'the header switch changes the target', levelOn(doc));
-    ok(doc.querySelector('#seg-level button[data-value="AAA"]').className.indexOf('on') >= 0,
-        'and the popover control agrees — they are one setting, not two');
+    ok(/Id="level-AAA" Label="Aim for AAA" Enabled="true" Checked="true"/.test((await probe(win)).flyout),
+        'and the panel menu agrees: one setting, not two');
     ok(/needs 7/.test(txt(doc, 'ratio-note')),
         'the verdict is regraded against it', txt(doc, 'ratio-note'));
 
-    doc.getElementById('opt-rendered').checked = false;
-    doc.getElementById('opt-rendered').dispatchEvent(new win.Event('change', { bubbles: true }));
+    (await probe(win)).menu('rendered');
+    (await probe(win)).menu('details');
     await wait(80);
 
     // A reload is a fresh window against the same storage.
@@ -1563,10 +1522,13 @@ async function probe(win) {
     ok(doc.getElementById('level-aaa').getAttribute('aria-pressed') === 'true' &&
        doc.getElementById('level-aa').getAttribute('aria-pressed') === 'false',
         'and the switch is painted to match, for a screen reader too');
-    ok(doc.getElementById('opt-rendered').checked === false,
+    const reloaded = (await probe(win)).flyout;
+    ok(/Measure what renders" Enabled="true" Checked="false"/.test(reloaded),
         'and so is the rendered-colour switch');
-    ok(doc.querySelector('#seg-level button[data-value="AAA"]').className.indexOf('on') >= 0,
-        'with the popover painted to match, not left on its markup default');
+    ok(/Id="level-AAA" Label="Aim for AAA" Enabled="true" Checked="true"/.test(reloaded),
+        'with the panel menu checked to match');
+    ok(!doc.getElementById('details').hidden && doc.getElementById('btn-details').getAttribute('aria-expanded') === 'true',
+        'and details open, as they were left');
 
     section('outlined type is asked about, not silently graded as an icon');
     /*
@@ -1605,7 +1567,7 @@ async function probe(win) {
     await wait(200);
     ok(levelOn(doc) === 'AAA', 'the level change that was saved alongside it did persist',
         levelOn(doc));
-    ok(doc.querySelector('#seg-size button[data-value="auto"]').className.indexOf('on') >= 0,
+    ok(/Id="size-auto" Label="Auto" Enabled="true" Checked="true"/.test((await probe(win)).flyout),
         'but the outlined type answer did not: a reload is back on Auto');
 
     ({ win, doc, host, errors } = boot());
@@ -1695,11 +1657,8 @@ async function probe(win) {
     ok(/needs 4\.5/.test(txt(doc, 'ratio-note')), 'so it needs 4.5, and fails',
         txt(doc, 'ratio-note'));
 
-    click(doc, 'btn-options');
-    doc.querySelector('#seg-medium button[data-value="print"]')
-       .dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
+    (await probe(win)).menu('medium-print');
     await wait(150);
-    click(doc, 'btn-options-close');
     ok(/^18pt large text/.test(txt(doc, 'ratio-note')),
         'set to Print, the same 18 is 18pt large text', txt(doc, 'ratio-note'));
     ok(/passes AA/.test(txt(doc, 'ratio-note')), 'and passes at 3:1', txt(doc, 'ratio-note'));
@@ -1712,14 +1671,12 @@ async function probe(win) {
         'Auto treats a CMYK document as print', txt(doc, 'ratio-note'));
 
     // And the choice is remembered like every other setting.
-    click(doc, 'btn-options');
-    doc.querySelector('#seg-medium button[data-value="screen"]')
-       .dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
+    (await probe(win)).menu('medium-screen');
     await wait(80);
     ({ win, doc, host, errors } = boot(null, true));
     await wait(200);
-    ok(doc.querySelector('#seg-medium button[data-value="screen"]').className.indexOf('on') >= 0,
-        'the medium survives a reload, with the control painted to match');
+    ok(/Id="medium-screen" Label="Screen, in px" Enabled="true" Checked="true"/.test((await probe(win)).flyout),
+        'the medium survives a reload, with the menu checked to match');
 
     section('switching document re-reads the document info');
     /*
@@ -1861,21 +1818,25 @@ async function probe(win) {
     ok(foot.contains(doc.getElementById('spec-note')),
         'in the footnote, not in the closed Settings popover where nobody would see it');
 
-    section('the header: a level switch and nothing else to read');
+    section('the header: the pair, the number, and a badge per level');
     /*
-      The header used to hold a title, a single "AA" chip that hid the fact a
-      second level existed, a permanent green "live", and a red gear. Now it is
-      the level switch and the gear, and words appear only when something needs
-      saying.
+      The header is the answer: the pair as a specimen, the ratio, and a badge
+      for each level that is both the target switch and the verdict at that
+      level, so "would it pass AAA" is on screen without switching.
     */
     ({ win, doc, host, errors } = boot());
     await wait(150);
-    const seg = doc.querySelector('.bar .level-seg');
+    const seg = doc.querySelector('.head .badges');
     ok(!!seg && seg.getAttribute('role') === 'group' && /level/i.test(seg.getAttribute('aria-label') || ''),
         'both levels sit in the header as one labelled group', seg && seg.outerHTML.slice(0, 80));
     const opts = seg ? [...seg.querySelectorAll('button')] : [];
-    ok(opts.map(b => b.textContent).join('|') === 'AA|AAA', 'AA and AAA, both on screen',
+    ok(opts.map(b => b.textContent).join('|') === 'AA ✕|AAA ✕', 'AA and AAA, both on screen, each with its verdict',
         opts.map(b => b.textContent).join('|'));
+    ok(/fails/.test(doc.getElementById('level-aa').getAttribute('aria-label')),
+        'and the verdict is in the accessible name, not only the mark', doc.getElementById('level-aa').getAttribute('aria-label'));
+    ok(doc.getElementById('pair-chip').style.background && /Text #FFFFFF on #0E8C82/.test(doc.getElementById('pair-chip').title),
+        'the chip shows the pair and names it', doc.getElementById('pair-chip').title);
+    ok(txt(doc, 'head-note') === 'Body · needs 4.5', 'with the short verdict under the number', txt(doc, 'head-note'));
     ok(doc.getElementById('level-aa').getAttribute('aria-pressed') === 'true' &&
        doc.getElementById('level-aaa').getAttribute('aria-pressed') === 'false',
         'the selected one is pressed, for a screen reader as well as the eye');
@@ -1897,20 +1858,11 @@ async function probe(win) {
     ok(levelOn(doc) === 'AAA', 'pressing the selected level again leaves it selected; it is a switch, not a toggle',
         levelOn(doc));
 
-    click(doc, 'btn-options');
-    await wait(80);
-    doc.querySelector('#seg-level button[data-value="AA"]').dispatchEvent(
-        new win.MouseEvent('click', { bubbles: true }));
+    (await probe(win)).menu('level-AA');
     await wait(80);
     ok(levelOn(doc) === 'AA' && /WCAG 2\.2 AA\b/.test(txt(doc, 'conformance-line')),
-        'the Settings control moves the header switch and the footnote too',
+        'the panel menu moves the header badges and the footnote too',
         levelOn(doc) + ' / ' + txt(doc, 'conformance-line'));
-    click(doc, 'btn-options-close');
-    await wait(60);
-
-    const gearStyle = fs.readFileSync(path.join(CLIENT, 'css', 'panel.css'), 'utf8');
-    ok(!/#btn-options\s*\{[^}]*color/.test(gearStyle) && !/--gear/.test(gearStyle),
-        'the gear is the panel grey, not red: red in a contrast checker means fail');
 
     section('a read that fails says why, instead of asking for a selection');
     /*
@@ -1922,37 +1874,29 @@ async function probe(win) {
     await wait(150);
     host.setScenario('slowRead');
     await wait(1200);
-    ok(/took too long/.test(txt(doc, 'ratio-note')) && !/Select artwork/.test(txt(doc, 'ratio-note')),
-        'a timed out read says Illustrator took too long, and what to do', txt(doc, 'ratio-note'));
+    ok(/took too long/.test(txt(doc, 'message')) && !/Select text/.test(txt(doc, 'message')),
+        'a timed out read says Illustrator took too long, and what to do', txt(doc, 'message'));
+    ok(!doc.getElementById('btn-message-retry').hidden, 'with a Try again button');
+    ok(txt(doc, 'head-note') === 'Not read', 'and the header says it was not read', txt(doc, 'head-note'));
     host.setScenario('none');
     await wait(1200);
-    ok(/Select artwork/.test(txt(doc, 'ratio-note')), 'and an empty selection still asks for one', txt(doc, 'ratio-note'));
+    ok(/Select text/.test(txt(doc, 'message')) && doc.getElementById('btn-message-retry').hidden,
+        'and an empty selection still asks for one, with no Try again', txt(doc, 'message'));
     host.setScenario('searchTimedOut');
     await wait(1200);
     ok(/stopped early/.test(txt(doc, 'notice')) && !/Nothing found/.test(txt(doc, 'notice')),
         'a background search that ran out of time says so, not that nothing is behind', txt(doc, 'notice'));
 
-    section('the loupe pane takes no room until there is something in it');
-    ok(doc.getElementById('snapshot-frame').classList.contains('idle') &&
-       !doc.getElementById('snapshot-frame').classList.contains('has-note'),
-        'idle with only the "eyedrop any colour" prompt, so it collapses completely');
-    {
-        const html = fs.readFileSync(path.join(CLIENT, 'index.html'), 'utf8');
-        ok(/id="snapshot-frame" class="snapshot-frame idle"/.test(html),
-            'and starts collapsed in the markup, so the first paint does not flash an empty pane');
-    }
-
-    // A message worth reading keeps a strip open even with the pane idle.
+    section('the loupe takes no room until there is something to pick');
+    ok(doc.getElementById('pick-block').hidden, 'the picking view is hidden while nothing is being picked');
+    // A message worth reading outlives the picking view closing.
     win.CEP.loupeCapture = (folder, out, size, done) => setTimeout(() => done(false, 'denied'), 5);
-    click(doc, 'btn-camera');
+    click(doc, 'btn-pick-bg');
     await wait(1400);
-    {
-        const frame = doc.getElementById('snapshot-frame');
-        ok(frame.classList.contains('idle') && frame.classList.contains('has-note') &&
-           /Eyedropper unavailable/.test(txt(doc, 'snapshot-empty')),
-            'an eyedropper that fails says so in the strip, instead of vanishing silently',
-            frame.className + ' / ' + txt(doc, 'snapshot-empty'));
-    }
+    ok(/Eyedropper unavailable/.test(txt(doc, 'fix-note')) || /Eyedropper unavailable/.test(txt(doc, 'capture-note')) ||
+       /Screen Recording|blocked/i.test(txt(doc, 'capture-note')),
+        'an eyedropper that fails says so where it stays on screen',
+        txt(doc, 'fix-note') + ' / ' + txt(doc, 'capture-note'));
 
     section('colour sliders: preview while dragging, one write on release');
     /*
@@ -1992,7 +1936,8 @@ async function probe(win) {
     ok(host.applied()[host.applied().length - 1].side === 'background',
         'to the background object', host.applied()[host.applied().length - 1].side);
     ok(/Set /.test(txt(doc, 'fix-note')), 'with a confirmation', txt(doc, 'fix-note'));
-    ok(/undoes it/.test(txt(doc, 'fix-note')), 'that names undo', txt(doc, 'fix-note'));
+    ok(!doc.getElementById('btn-undo').hidden && /Undo background/.test(txt(doc, 'undo-label')),
+        'and an Undo button for it', txt(doc, 'undo-label'));
 
     section('a drag survives a poll landing mid-gesture');
     /*
@@ -2068,21 +2013,15 @@ async function probe(win) {
         'no green passing zone is painted where nothing can pass',
         String(doc.querySelectorAll('#fg-marks .zone').length));
 
-    const noteNode = doc.getElementById('fix-note');
-    ok(!!noteNode.textContent.trim(), 'and the panel says something', noteNode.textContent);
-    ok(/Try changing the background/.test(noteNode.textContent),
-        'naming the side that CAN be changed', noteNode.textContent);
+    const transparentDark = cell(doc, 'fg-darker');
+    ok(transparentDark.off && /opacity/.test(transparentDark.l2),
+        'text darker is dashed, and says its opacity is what stops it', JSON.stringify(transparentDark));
+    ok(/Raise its opacity/.test(transparentDark.title), 'with what to do about it', transparentDark.title);
+    const transparentProbe = await probe(win);
+    ok(transparentProbe.cells.every(x => x.ok || x.reason),
+        'every move either works or says why', JSON.stringify(transparentProbe.cells));
     ok(doc.getElementById('bg-b').disabled === false,
-        'which is in fact editable — so there is a route out');
-
-    /*
-      The note has to live outside the collapsible block. Inside it, it was
-      hidden in exactly the two states where it mattered: this one, and a
-      successful edit (which hides the block because nothing is left to fix, and
-      hid the sentence naming what just changed).
-    */
-    ok(!doc.getElementById('fix-block').contains(noteNode),
-        'the outcome line is not inside the block that hides itself');
+        'and the background slider is editable too');
 
     section('the slider shows where compliance starts');
     /*
@@ -2142,12 +2081,12 @@ async function probe(win) {
     */
     ({ win, doc, host, errors } = boot());
     await wait(900);
-    click(doc, 'btn-camera');
+    click(doc, 'btn-pick-bg');
     await wait(300);
     press(doc, 'Enter');
     await wait(900);
-    ok(/Click a pixel/.test(txt(doc, 'pick-hint')),
-        'a locked frame is held and invites a refining click', txt(doc, 'pick-hint'));
+    ok(doc.getElementById('pick-block').hidden,
+        'a locked colour closes the picking view straight away');
 
     host.setScenario('blueHeading');
     await wait(1200);
@@ -2157,42 +2096,72 @@ async function probe(win) {
     ok(doc.getElementById('snapshot-frame').classList.contains('idle'),
         'and the pane collapses again');
 
-    section('options popover');
+    section('the panel menu replaces the gear');
     ({ win, doc, host, errors } = boot());
-    await wait(80);
-    ok(doc.getElementById('options').hidden, 'closed to begin with');
-    ok(doc.getElementById('options-scrim').hidden, 'scrim hidden too');
-    click(doc, 'btn-options');
-    ok(!doc.getElementById('options').hidden, 'options open');
-    ok(!doc.getElementById('options-scrim').hidden, 'scrim appears behind it');
-    ok(doc.getElementById('btn-options').getAttribute('aria-expanded') === 'true',
-        'gear reports its expanded state');
-    ok(doc.getElementById('options').classList.contains('popover'), 'renders as a popover');
-    ok(!!doc.getElementById('btn-options-close'), 'has an explicit close button');
-    const aaaBtn = doc.querySelector('#seg-level button[data-value="AAA"]');
-    aaaBtn.dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
+    await wait(120);
+    let flyout = (await probe(win)).flyout;
+    ok(/^<Menu>/.test(flyout) && /<\/Menu>$/.test(flyout), 'the panel builds a native panel menu', flyout.slice(0, 60));
+    ['Aim for AA', 'Aim for AAA', 'Treat text as', 'Text sizes for', 'Measure what renders', 'Show details',
+     'Check for updates daily', 'Check for updates now', 'How Umbra measures', 'Artchemy Labs', 'Support Umbra',
+     'About Umbra 1.15.0'].forEach(label => {
+        ok(flyout.indexOf('Label="' + label + '"') >= 0, 'it offers ' + label);
+    });
+    ok(/Label="---"/.test(flyout), 'grouped with separators');
+    (await probe(win)).menu('level-AAA');
     await wait(30);
-    ok(aaaBtn.className.includes('on'), 'AAA selected');
-    ok(/needs 7/.test(txt(doc, 'ratio-note')), 'target rises to 7:1', txt(doc, 'ratio-note'));
-
-    const largeBtn = doc.querySelector('#seg-size button[data-value="large"]');
-    largeBtn.dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
+    ok(/needs 7/.test(txt(doc, 'ratio-note')) && levelOn(doc) === 'AAA', 'Aim for AAA raises the target',
+        txt(doc, 'ratio-note'));
+    (await probe(win)).menu('size-large');
     await wait(30);
-    ok(/large text/.test(txt(doc, 'ratio-note')), 'size override applies', txt(doc, 'ratio-note'));
+    ok(/large text/.test(txt(doc, 'ratio-note')), 'Treat text as Large applies', txt(doc, 'ratio-note'));
+    flyout = (await probe(win)).flyout;
+    ok(/Id="size-large" Label="Large text" Enabled="true" Checked="true"/.test(flyout), 'and is checked in the menu');
+    (await probe(win)).menu('details');
+    await wait(30);
+    ok(!doc.getElementById('details').hidden, 'Show details opens the details');
+    click(doc, 'btn-details');
+    ok(doc.getElementById('details').hidden && doc.getElementById('btn-details').getAttribute('aria-expanded') === 'false',
+        'and the chevron closes them, reporting its state', doc.getElementById('btn-details').getAttribute('aria-expanded'));
+    click(doc, 'pair-chip');
+    ok(!doc.getElementById('details').hidden, 'the pair chip opens them too');
 
-    section('popover dismissal');
-    click(doc, 'options-scrim');
-    ok(doc.getElementById('options').hidden, 'clicking away closes it');
-    click(doc, 'btn-options');
-    ok(!doc.getElementById('options').hidden, 'reopens');
-    doc.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-    ok(doc.getElementById('options').hidden, 'Escape closes it');
-    click(doc, 'btn-options');
-    click(doc, 'btn-options-close');
-    ok(doc.getElementById('options').hidden, 'close button closes it');
-    ok(doc.getElementById('btn-options').getAttribute('aria-expanded') === 'false',
-        'gear state resets');
-    click(doc, 'btn-options');
+    section('updates: once a day, one click, and only a verified file is opened');
+    ({ win, doc, host, errors } = boot());
+    await wait(250);
+    ok(host.fetches().length === 1 && /releases\/latest/.test(host.fetches()[0]),
+        'the panel asks GitHub once at start up', JSON.stringify(host.fetches()));
+    ok(doc.getElementById('btn-update').hidden && doc.getElementById('update-note').hidden,
+        'and says nothing when it is up to date');
+    host.setRelease('v1.15.1');
+    (await probe(win)).menu('update-now');
+    await wait(120);
+    ok(!doc.getElementById('btn-update').hidden && txt(doc, 'update-label') === 'Update to 1.15.1',
+        'a newer release puts an Update button in the tools row', txt(doc, 'update-label'));
+    ({ win, doc, host, errors } = boot(null, true));
+    await wait(250);
+    ok(host.fetches().length === 0, 'and a reload the same day does not ask again', JSON.stringify(host.fetches()));
+    (await probe(win)).menu('update-daily');
+    await wait(30);
+    ok(/Check for updates daily" Enabled="true" Checked="false"/.test((await probe(win)).flyout),
+        'the daily check can be turned off from the menu');
+    ({ win, doc, host, errors } = boot());
+    host.setOffline(true);
+    await wait(250);
+    ok(doc.getElementById('update-note').hidden, 'offline on a daily check stays quiet');
+
+    section('updates: the click opens the signed file in the browser');
+    ({ win, doc, host, errors } = boot());
+    host.setRelease('v1.15.1');
+    let opened = '';
+    win.cep.util = { openURLInDefaultBrowser: (url) => { opened = url; } };
+    (await probe(win)).menu('update-now');
+    await wait(150);
+    click(doc, 'btn-update');
+    await wait(60);
+    ok(/releases\/download\/v1\.15\.1\/UmbraContrastChecker-macOS\.zxp$/.test(opened),
+        'Update hands the signed Mac file to the browser', opened);
+    ok(/Downloading 1\.15\.1/.test(txt(doc, 'update-label')), 'and says it is downloading', txt(doc, 'update-label'));
+    ok(host.openedDownloads().length === 0, 'nothing is opened before a verified file arrives');
 
     section('apply failure surfaces to the user');
     ({ win, doc, host, errors } = boot());
@@ -2212,7 +2181,7 @@ async function probe(win) {
         const dom = new JSDOM(html, { runScripts: 'outside-only', url: 'file://x' });
         const w = dom.window;
         stubCanvas(w, [0, 0, 0]);
-        for (const f of ['js/color.js', 'js/cep.js', 'js/panel.js']) {
+        for (const f of ['js/color.js', 'js/cep.js', 'js/update.js', 'js/panel.js']) {
             w.eval(fs.readFileSync(path.join(CLIENT, f), 'utf8'));
         }
         w.document.dispatchEvent(new w.Event('DOMContentLoaded'));

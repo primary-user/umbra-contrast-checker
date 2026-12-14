@@ -1031,6 +1031,68 @@
         return picked;
     }
 
+    /*
+      ONE DIRECTION, ONE SIDE.
+
+      The fix grid offers four moves: make the text darker or lighter, or the
+      background darker or lighter. Each cell answers "what is the smallest
+      change in THIS direction that passes", so the designer picks what changes
+      and Umbra only works out how far.
+
+      Darker and lighter mean relative luminance, the quantity contrast is made
+      of, not HSB brightness: dropping saturation can lighten a colour without
+      touching its brightness. Hue is held. Saturation may drift a little either
+      way, the same neighbourhood suggest() explores, because the nearest
+      passing shade is often a touch greyer. An achromatic colour stays
+      achromatic.
+
+      When nothing passes, the answer still says something useful: that the
+      colour is already as dark or as light as colour goes, or the best ratio
+      this direction can reach at all.
+    */
+    function directionalFix(baseRgb, otherRgb, target, dir, reachable) {
+        var hsb = rgbToHsb(baseRgb);
+        var baseLum = relativeLuminance(baseRgb);
+        var satOffsets = hsb[1] < 2 ? [0] : [0, -8, 8, -18, 18];
+        var best = null;
+        var bestRatio = 0;
+        var seen = 0;        // candidates this direction could render
+        var blocked = 0;     // candidates it could not, through opacity
+
+        for (var j = 0; j < satOffsets.length; j++) {
+            var sat = clamp(hsb[1] + satOffsets[j], 0, 100);
+            for (var b = 0; b <= 100; b += 0.25) {
+                var rgb = hsbToRgb([hsb[0], sat, b]);
+                // Takes the colour, not a brightness: a candidate with its
+                // saturation nudged has to be judged as the colour it is.
+                var lum = relativeLuminance(rgb);
+                if (dir < 0 ? lum >= baseLum : lum <= baseLum) continue;
+                if (reachable && !reachable(rgb)) { blocked++; continue; }
+                seen++;
+                var ratio = contrastAgainstAll(rgb, otherRgb);
+                if (ratio > bestRatio) bestRatio = ratio;
+                if (ratio < target) continue;
+                var dE = deltaE2000(baseRgb, rgb);
+                if (!best || dE < best.deltaE) best = { rgb: rgb, ratio: ratio, deltaE: dE };
+            }
+        }
+
+        if (best) {
+            return {
+                ok: true, rgb: best.rgb, hex: toHex(best.rgb), ratio: best.ratio,
+                deltaE: best.deltaE, shift: describeShift(best.deltaE)
+            };
+        }
+        var limit = dir < 0 ? baseLum <= 0.0001 : baseLum >= 0.9999;
+        var current = contrastAgainstAll(baseRgb, otherRgb);
+        // Moving toward the other colour only ever lowers contrast. Saying so
+        // is clearer than quoting a best ratio a hair under the current one.
+        var reason = limit ? (dir < 0 ? 'black' : 'white') :
+            (!seen && blocked ? 'opacity' :
+            (bestRatio <= current + 0.01 ? 'wrongway' : 'unreachable'));
+        return { ok: false, reason: reason, best: Math.max(bestRatio, 0) };
+    }
+
     return {
         THRESHOLDS: THRESHOLDS,
         PAPER: PAPER,
@@ -1073,6 +1135,7 @@
         passZones: passZones,
         snapBrightness: snapBrightness,
         RUNGS: RUNGS,
-        describeShift: describeShift
+        describeShift: describeShift,
+        directionalFix: directionalFix
     };
 }));

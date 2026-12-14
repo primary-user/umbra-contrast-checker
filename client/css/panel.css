@@ -9,8 +9,8 @@
   /* Illustrator's Medium Dark theme. Greys sampled from Adobe's own panel
      chrome; blue is Spectrum blue-500, the selection colour Illustrator uses. */
   --bg: #323232;
-  --bar: #3c3c3c;
   --sunken: #262626;
+  --details: #2b2b2b;
   --line: #1d1d1d;
   --line-soft: #4a4a4a;
   --btn: #4f4f4f;
@@ -18,44 +18,29 @@
   /*
      A CONTRAST CHECKER HAS TO PASS ITS OWN CHECK.
 
-     The first palette did not. Measured against the surfaces they actually sit
-     on, eight pairs in this panel's own chrome fell below 4.5:1 — the status
-     text at 3.83, the dimmed labels at 3.81, and white on the accent blue at
-     3.91, which is every primary button in the panel.
-
-     These values were chosen with this extension's own suggestion engine, taking
-     the smallest perceptual move that clears AA. test/run-render.js measures the
-     rendered panel and fails if any of it slips back.
-
-     --accent is dark enough to carry white text; --accent-text is the lighter
-     tint for accent-coloured text on the dark chrome, where the fill colour
-     would be far too dark to read. */
+     Every text colour here was chosen with this extension's own engine against
+     the surface it actually sits on, and test/run-render.js measures the
+     rendered panel and fails if any of it slips below 4.5:1.
+  */
   --text: #e4e4e4;
-  --text-dim: #b0b0b0;        /* 5.91 on --bg, 4.85 on the chip */
-  --text-faint: #adadad;      /* 4.69 on the lightest surface it lands on */
+  --text-dim: #b0b0b0;        /* 5.91 on --bg, 6.53 on --details, 5.00 on --pass-tint */
+  --text-faint: #a6a6a6;      /* 5.27 on --bg: dashed cells */
+  --text-on-btn: #c8c8c8;     /* 4.90 on --btn */
   --accent: #1473e6;          /* white on it: 4.54 */
-  /* The popover surface (#3d3d3d) is lighter than --bar, and the old #6ba9f5
-     measured 4.46 against it — so every .link-btn hover inside Settings failed,
-     including the specification link. The sweep never saw it because the hover
-     pass only visits a named list of controls. Smallest move that clears 4.5:
-     4.58 on the popover, 4.65 on --bar, 5.40 on --bg. */
-  --accent-text: #6bacf5;
-  --pass: #38ba90;            /* 4.51 on --bar, 5.24 on --bg */
-  --fail: #f0888d;            /* 4.52 on --bar, 5.25 on --bg */
+  --accent-text: #6bacf5;     /* 5.40 on --bg */
+  --pass: #38ba90;            /* 5.25 on --bg */
+  --fail: #f0888d;            /* 5.25 on --bg */
+  --pass-strong: #42c499;     /* 4.95 on --pass-tint, 5.85 on --bg */
+  --fail-strong: #f4999d;     /* 5.09 on --fail-tint, 6.04 on --bg */
+  --pass-tint: #33403b;       /* 10% pass over --bg */
+  --fail-tint: #453b3b;       /* 10% fail over --bg */
   --warn: #e68619;
   --warn-bg: #3d3122;
   --warn-text: #f5c98a;       /* 8.19 on --warn-bg */
-  /* Label text on a raised control. --text-dim measured 3.78 here, which the
-     sweep never saw because the segmented controls live inside a popover the
-     old check skipped entirely. Smallest move that clears 4.5 (dE 4.8). */
-  --text-on-btn: #c2c2c2;     /* 4.60 on --btn */
 
-  /* Type scale. Illustrator's panels sit around 12px for body and 11px for
-     secondary labels; the old 10/11px was noticeably smaller than its
-     neighbours in the dock. */
   --fs-body: 12px;
   --fs-label: 11px;
-  --fs-small: 11px;
+  --fs-small: 10px;
 }
 
 * { box-sizing: border-box; }
@@ -63,18 +48,9 @@
 /*
   THE HIDDEN ATTRIBUTE HAS TO WIN.
 
-  `[hidden] { display: none }` lives in the browser's own stylesheet, and author
-  styles beat browser styles regardless of specificity. So any rule here that
-  sets `display` on an element silently defeats hiding it from JavaScript.
-
-  That is not a hypothetical: `.snapshot-empty { display: flex }` meant the
-  "Reading the screen…" overlay could never be hidden. The loupe was drawing
-  correctly the entire time, underneath an opaque panel nobody could see past —
-  which read exactly like a preview that had never worked.
-
-  Declared once, first, with !important so it cannot happen again. jsdom has no
-  cascade engine and will never catch this class of bug; test/run-render.js
-  drives a real browser for exactly that reason.
+  Author styles beat the browser's own `[hidden] { display: none }`, so any rule
+  that sets `display` would silently defeat hiding from JavaScript. Declared once,
+  first, with !important so it cannot happen.
 */
 [hidden] { display: none !important; }
 
@@ -89,8 +65,7 @@ html, body {
   -webkit-user-select: none;
   user-select: none;
 }
-/* A column at least as tall as the panel, so the footnote can sit at its foot
-   however short the reading above it is. */
+/* A column at least as tall as the panel, so the footnote sits at its foot. */
 body {
   display: flex;
   flex-direction: column;
@@ -99,427 +74,12 @@ body {
 
 button { font-family: inherit; cursor: pointer; }
 
-.bar {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 5px 8px 5px 10px;
-  background: var(--bar);
-  border-bottom: 1px solid var(--line);
-  position: sticky;
-  top: 0;
-  z-index: 5;
-}
-/*
-  THE TARGET LEVEL, AS A SWITCH.
-
-  Both levels on screen, the active one filled. A single chip reading "AA" looked
-  like a label; nothing about it said there was another level or that clicking
-  it would change every verdict below.
-*/
-.level-seg {
-  display: flex;
-  gap: 2px;
-  padding: 2px;
-  background: var(--sunken);
-  border: 1px solid var(--line);
-  border-radius: 5px;
-}
-.level-opt {
-  background: transparent;
-  border: 0;
-  border-radius: 3px;
-  min-width: 42px;
-  min-height: 24px;
-  padding: 0 10px;
-  font-size: var(--fs-label);
-  font-weight: 600;
-  letter-spacing: .02em;
-  color: var(--text-on-btn);     /* 8.5 on --sunken */
-}
-.level-opt:hover { background: var(--btn); color: var(--text); }
-.level-opt.on,
-.level-opt.on:hover { background: var(--accent); color: #fff; }
-
-/* Gives way before anything else in the row: at the narrowest dock, in a wide
-   font, "Not connected" truncates rather than pushing the gear off the panel. */
-.status {
-  font-size: var(--fs-label);
-  color: var(--text-faint);
-  white-space: nowrap;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.status.busy { color: var(--accent-text); }
-.status.err { color: var(--fail); }
-
-.icon-btn {
-  background: none;
-  border: 0;
-  color: var(--text-dim);
-  font-size: 15px;
-  line-height: 1;
-  /* WCAG 2.2 SC 2.5.8 asks for a 24x24 target. These were 26x22 and 23x21 —
-     the two primary tools in the panel, both under the minimum. */
-  min-width: 24px;
-  min-height: 24px;
-  padding: 3px 5px;
-  border-radius: 3px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-.icon-btn svg { display: block; }
-/* The gear is the panel's grey, like every other icon. It used to be red, and
-   in a contrast checker red means fail, so it read as an alarm. */
-.icon-btn:hover { color: #fff; background: var(--btn); }
-
-/*
-  The standard, on the face of the panel, as a footnote.
-
-  Quiet enough not to compete with the verdict, permanent enough that a
-  compliance reviewer never has to open a menu to learn what was measured.
-  Pushed to the foot of the panel by the body's column; on a short dock it
-  simply follows the content.
-*/
-.footnote {
-  margin-top: auto;
-  background: #2b2b2b;           /* --text-dim is 6.5 on it */
-  border-top: 1px solid var(--line);
-  font-size: var(--fs-label);
-  color: var(--text-dim);
-  line-height: 1.5;
-}
-.footnote > summary {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 30px;
-  padding: 3px 8px 3px 10px;
-  cursor: pointer;
-  list-style: none;
-}
-.footnote > summary::-webkit-details-marker { display: none; }
-/* Full width, so an outside ring would be clipped at the panel edges. Inset, on
-   the footnote's own known grey, like the swatches. */
-.footnote > summary:focus-visible {
-  outline-offset: -3px;
-  border-radius: 0;
-  box-shadow: inset 0 0 0 5px rgba(0, 0, 0, .75);
-}
-.footnote > summary:hover,
-.footnote[open] > summary { color: var(--text); }
-.conformance { flex: 1; min-width: 0; letter-spacing: .01em; }
-.footnote-icon { flex-shrink: 0; display: block; }
-/* Open, it is the whole story: the thresholds and a link to the text. */
-.thresholds { padding: 2px 10px 10px; }
-.thresholds p { margin: 0 0 7px; }
-.thresholds dl { margin: 0 0 7px; }
-.thresholds dt { color: var(--text); margin-top: 5px; }
-.thresholds dd { margin: 0 0 0 10px; }
-.spec-note:empty { display: none; }
-.spec-note { margin-top: 4px; word-break: break-all; -webkit-user-select: text; user-select: text; }
-
-.snapshot-wrap { background: var(--sunken); padding: 8px; }
-
-/* Taller than the old strip: this is a loupe now, and a magnified square of
-   pixels needs room to be readable. */
-.snapshot-frame {
-  position: relative;
-  width: 100%;
-  height: 124px;
-  background: #2f2f2f;
-  border-radius: 2px;
-  overflow: hidden;
-  /*
-    NO height transition, deliberately.
-
-    The pane must be at full height BEFORE anything is drawn into it, because the
-    canvas takes its backing store from the element. With a 120ms transition,
-    classList.remove('idle') left clientHeight at 26 for the next frame — so a
-    render arriving quickly was rasterised into a 26px store and then CSS-
-    stretched over 124px. One screen pixel spanned five canvas rows, and a click
-    to sample landed on a pixel nobody could see. It only ever worked because
-    captures usually took longer than the animation.
-  */
-}
-/*
-  A THIN STRIP WHEN NOTHING IS BEING SAMPLED.
-
-  At full height this pane is 124px of empty grey displaying one sentence, and
-  it sat above everything — which is why the verdict used to begin 420px down a
-  660px panel. Collapsed it keeps the eyedropper's home visible without spending
-  a fifth of the panel on a message.
-
-  Height only, so nothing reflows sideways and the canvas keeps its coordinate
-  space; drawPreview resizes the backing store on every draw regardless.
-*/
-/*
-  And no strip at all when it has nothing to say.
-
-  The strip only ever read "Eyedrop any colour on screen", beside an eyedropper
-  button that says the same thing. It stays for a message worth reading, such
-  as the eyedropper timing out; otherwise the tools row moves up into its place.
-*/
-.snapshot-frame.idle { height: 26px; }
-.snapshot-frame.idle:not(.has-note) { display: none; }
-.snapshot-frame.idle:not(.has-note) ~ .snapshot-tools { margin-top: 0; }
-.snapshot-frame.idle .snapshot-empty { font-size: 10px; padding: 0 8px; }
-/*
-  The readout reserves 15px so the panel does not jitter as it updates twenty-
-  five times a second while tracking. Idle it has nothing to say, and that
-  reservation is just dead space above the verdict.
-*/
-.snapshot-frame.idle ~ .pick-hint { min-height: 0; margin-top: 0; }
-.snapshot-frame.picking { cursor: crosshair; }
-/*
-  While the loupe is tracking, the pointer is out over the artboard and the panel
-  is only a readout — a live edge is the one signal that it is armed.
-
-  It has to be its own layer. As an inset box-shadow on the frame it was painted
-  UNDERNEATH the canvas, which fills the frame exactly, so the ring never
-  appeared at all: the single most important piece of state feedback in the panel
-  rendered as nothing. A pseudo-element stacks above the canvas instead.
-*/
-.snapshot-frame.tracking::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  box-shadow: inset 0 0 0 2px var(--accent);
-  border-radius: inherit;
-  pointer-events: none;
-}
-
-/* No object-fit: the canvas backing store is sized to the element on every
-   draw, so letterboxing here would only desynchronise click coordinates from
-   the pixels underneath them. */
-#snapshot { display: block; width: 100%; height: 100%; }
-
-.marker {
-  position: absolute;
-  width: 13px;
-  height: 13px;
-  margin: -7px 0 0 -7px;
-  border-radius: 50%;
-  border: 1.5px solid #fff;
-  pointer-events: none;
-  box-shadow: 0 0 0 1px rgba(0,0,0,.55);
-}
-.marker-bg { border-color: var(--accent); }
-
-.snapshot-tools {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  margin-top: 6px;
-}
-/* Auto is a switch, not a label: lit while the panel is reading the artwork,
-   dimmed the moment either colour is overridden by hand. */
-.chip {
-  background: #3f3f3f;
-  color: var(--text-dim);
-  border: 0;
-  font-family: inherit;
-  font-size: var(--fs-label);
-  padding: 4px 9px;
-  border-radius: 3px;
-  min-height: 24px;
-}
-
-.chip.on { background: var(--accent); color: #fff; }
-.chip.off { background: #3a3a3a; color: var(--text-faint); }
-.chip.off:hover { background: var(--btn); color: var(--text-dim); }
-
-/* A dot on the button whose colour you replaced — provenance where it belongs,
-   rather than in a label that has to change its wording to say it. */
-.pick-btn { display: inline-flex; align-items: center; gap: 5px; }
-.pick-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  border: 1px solid rgba(255, 255, 255, .35);
-  background: transparent;
-  display: none;
-}
-.pick-dot.set { display: block; }
-/* The eyedropper, inside the button that arms it. Without it these read as slot
-   selectors and people press the separate eyedropper afterwards — a second step
-   the tool never needed. Dimmed so the word stays the label and this stays a
-   hint. */
-.pick-tip { opacity: .65; margin-left: -1px; flex-shrink: 0; }
-.pick-btn.on .pick-tip { opacity: 1; }
-.spacer { flex: 1; }
-/* Its own line. In the tools row this was competing with five controls inside
-   240px and showing about five characters. */
-.pick-hint {
-  margin-top: 5px;
-  min-height: 15px;
-  font-size: var(--fs-label);
-  color: var(--text-dim);
-  line-height: 1.35;
-}
-.pick-hint .live-ratio { color: var(--text); }
-.pick-hint .live-hex { color: var(--text); }
-.pick-hint .live-fail { color: var(--fail); }
-.pick-hint .live-pass { color: var(--pass); }
-
-.tool-btn {
-  background: var(--btn);
-  border: 0;
-  color: var(--text);
-  font-size: var(--fs-label);
-  padding: 5px 10px;
-  border-radius: 3px;
-  min-height: 22px;
-}
-.tool-btn:hover { background: var(--btn-hover); }
-.tool-btn.on { background: var(--accent); color: #fff; }
-.tool-btn.wide { width: 100%; padding: 6px; }
-
-.notice {
-  background: var(--warn-bg);
-  border-left: 2px solid var(--warn);
-  color: var(--warn-text);
-  font-size: var(--fs-label);
-  line-height: 1.45;
-  padding: 6px 10px;
-}
-/*
-  A standing caveat, not a problem.
-
-  The CMYK note is true of every reading in a print document for as long as it
-  is open. Given the warning treatment it sat above the fold in amber forever
-  and competed with the notices that mean "this number is wrong" — so it read as
-  an alarm nobody could clear. Same slot, quieter voice.
-*/
-.notice.soft {
-  background: transparent;
-  border-left-color: var(--line-soft);
-  color: var(--text-dim);
-  padding: 4px 10px 0;
-}
-
-/*
-  COLOUR SLIDERS, ONE COLUMN PER SWATCH.
-
-  Two columns inside 240px is 118px each, so the key letter is a single
-  character and the track takes everything else. Illustrator's own colour panel
-  is the reference: people already know this control.
-*/
-.sliders {
-  display: flex;
-  gap: 1px;
-  background: var(--line);
-  border-bottom: 1px solid var(--line);
-}
-.slider-col {
-  flex: 1 1 0;
-  min-width: 0;
-  background: var(--bg);
-  padding: 6px 8px 7px;
-}
-.slider-row { display: flex; align-items: center; gap: 5px; }
-.slider-key {
-  font-size: 9px;
-  color: var(--text-dim);
-  width: 7px;
-  flex-shrink: 0;
-  font-variant-numeric: tabular-nums;
-}
-.slider-note {
-  font-size: 9px;
-  color: var(--text-faint);
-  margin-top: 3px;
-  min-height: 11px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-/* The marks layer has to sit over the track without eating the drag. */
-.track-wrap { position: relative; flex: 1; min-width: 0; display: block; }
-.marks { position: absolute; left: 0; right: 0; top: 0; bottom: 0; pointer-events: none; }
-/*
-  A compliance threshold, drawn ON the track. Click-through is off for the layer
-  and back on for each mark, so the tick is a target you can hit.
-*/
-.mark {
-  position: absolute;
-  top: 2px;
-  width: 2px;
-  height: 12px;
-  margin-left: -1px;
-  border-radius: 1px;
-  background: var(--text);
-  pointer-events: auto;
-  cursor: pointer;
-}
-.mark.aa { background: var(--accent-text); }
-.mark.aaa { background: var(--pass); }
-/* The stretch of the track that clears the current target, so the passing
-   region is visible before the first drag rather than found by hunting. */
-.zone {
-  position: absolute;
-  top: 6px;
-  height: 5px;
-  border-radius: 2px;
-  background: var(--pass);
-  opacity: .55;
-}
-
-.sliders input[type=range] {
-  flex: 1;
-  width: 100%;
-  min-width: 0;
-  margin: 0;
-  height: 16px;
-  background: transparent;
-  -webkit-appearance: none;
-  appearance: none;
-}
-.sliders input[type=range]::-webkit-slider-runnable-track {
-  height: 5px;
-  border-radius: 3px;
-  background: var(--sunken);
-  border: 1px solid var(--line);
-}
-.sliders input[type=range]::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 11px;
-  height: 11px;
-  margin-top: -4px;
-  border-radius: 50%;
-  background: var(--text);
-  border: 1px solid var(--line);
-  cursor: grab;
-}
-.sliders input[type=range]:active::-webkit-slider-thumb { cursor: grabbing; }
-.sliders input[type=range]:disabled { opacity: .35; }
-.sliders input[type=range]:disabled::-webkit-slider-thumb { cursor: not-allowed; }
-
-.swatch-row { display: flex; gap: 1px; background: var(--line); }
-.swatch {
-  flex: 1;
-  height: 38px;
-  position: relative;
-  background: #808080;
-  cursor: copy;
-}
 /*
   ONE FOCUS INDICATOR, EVERYWHERE, THAT PASSES ITS OWN CHECK.
 
-  There used to be exactly one focus style in this file — a 2px accent-blue
-  outline drawn INSIDE the swatch, on top of whatever colour the user is
-  checking. Measured against the artwork it sits on, that was 2.44:1 on a white
-  swatch and 1.69:1 on a teal one; SC 1.4.11 asks for 3:1. Every other control
-  in a panel built to catch this had no focus style at all.
-
-  A ring cannot pass against a colour the user chooses, so do not try: draw it
-  OUTSIDE the element, on the panel's own chrome, where the contrast is known —
-  and put a dark halo under it so it survives landing on a light surface too.
-  White on --bar is 11.6:1; the dark halo carries the rest.
+  Drawn outside the element, on the panel's own chrome where the contrast is
+  known, with a dark halo so it survives landing on a light colour too. A ring
+  inside a swatch would be measured against the user's artwork, and fail.
 */
 :focus-visible {
   outline: 2px solid #ffffff;
@@ -527,78 +87,6 @@ button { font-family: inherit; cursor: pointer; }
   border-radius: 3px;
   box-shadow: 0 0 0 4px rgba(0, 0, 0, .75);
 }
-/* The swatch fills its row edge to edge, so an outside ring would be clipped.
-   Inset it, but keep the dark halo so it never has to rely on the artwork. */
-.swatch:focus-visible {
-  outline-offset: -3px;
-  box-shadow: inset 0 0 0 5px rgba(0, 0, 0, .75);
-}
-/* A brief flash, so a copy that succeeded is visible without a toast. */
-.swatch.copied::after {
-  content: "copied";
-  position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(20, 115, 230, .92);
-  color: #fff;
-  font-size: var(--fs-label);
-}
-.hex {
-  position: absolute;
-  left: 6px;
-  bottom: 3px;
-  font-size: var(--fs-label);
-  text-shadow: 0 0 3px rgba(0,0,0,.5);
-}
-.swatch-labels {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 4px 10px 0;
-  font-size: var(--fs-label);
-  color: var(--text-dim);
-}
-.swatch-labels span { flex: 1; }
-
-.verdict-row {
-  display: flex;
-  align-items: flex-end;
-  gap: 8px;
-  padding: 8px 10px 4px;
-}
-/*
-  The note gets its own full-width line beneath.
-
-  Sharing the row with the matrix left it about 110px, which is not enough for
-  "12pt body text · needs 4.5" — it wrapped onto a second line and pushed into
-  the matrix. Nothing is gained by squeezing it up there.
-*/
-.verdict-left { flex: 1 1 auto; min-width: 0; }
-.matrix { flex: 0 0 auto; }
-.verdict-note { padding: 0 10px 10px; margin-top: 0; }
-.ratio-line { display: flex; align-items: baseline; gap: 3px; }
-.ratio { font-size: 34px; line-height: 1; color: var(--text-dim); }
-.ratio.pass { color: var(--pass); }
-.ratio.fail { color: var(--fail); }
-.ratio-suffix { font-size: 12px; color: var(--text-dim); }
-.note { font-size: var(--fs-label); color: var(--text-dim); line-height: 1.45; margin-top: 4px; }
-.dim { color: var(--text-faint); }
-
-.matrix { border-collapse: collapse; font-size: var(--fs-label); }
-.matrix th { color: var(--text-dim); font-weight: normal; padding: 0 4px 2px; }
-.matrix td { padding: 2px 5px; color: #b0b0b0; text-align: center; }
-/* Row labels are <th scope="row"> so screen readers announce each result with
-   the size it belongs to; they still need to read as a left-hand column. */
-.matrix th[scope="row"] { text-align: left; padding: 2px 6px 2px 0; }
-.matrix .yes { color: var(--pass); }
-/* The target level's column. A tint, not a colour change on the marks, so a
-   pass and a fail still read the same in both columns. At this strength the
-   fail red is 4.66 on it. */
-.matrix col.sel { background: rgba(20, 115, 230, .14); }
-.matrix th.sel { color: var(--accent-text); font-weight: 600; }
-.matrix .no { color: var(--fail); }
 
 .sr-only {
   position: absolute;
@@ -612,222 +100,282 @@ button { font-family: inherit; cursor: pointer; }
   border: 0;
 }
 
-.block { border-top: 1px solid var(--line-soft); padding: 9px 10px; }
-/* Wraps instead of colliding: at 220px the title and the target link were
-   overlapping each other mid-word. */
-.block-head {
+/* ------------------------------------------------------------------------ */
+/* The face of the panel                                                     */
+/* ------------------------------------------------------------------------ */
+
+.view-main {
   display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 2px 8px;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+}
+
+.head { display: flex; align-items: center; gap: 10px; }
+
+/* The pair itself: "Aa" in the text colour on the background colour. */
+.pair-chip {
+  flex: 0 0 44px;
+  height: 44px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, .14);
+  background: #808080;
+  color: #ffffff;
+  font-size: 20px;
+  font-weight: 700;
+  padding: 0;
+}
+.pair-chip.gradient { color: #ffffff; }
+
+.head-mid { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.ratio-line { display: flex; align-items: baseline; gap: 2px; }
+.ratio { font-size: 28px; line-height: 1; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.ratio.pass { color: var(--pass); }
+.ratio.fail { color: var(--fail); }
+.ratio-suffix { font-size: 12px; color: var(--text-dim); }
+.head-note {
   font-size: var(--fs-label);
   color: var(--text-dim);
-  margin-bottom: 7px;
-}
-.fixes { display: flex; gap: 5px; }
-.fix {
-  flex: 1;
-  height: 32px;
-  border: 1px solid transparent;
-  border-radius: 3px;
-  padding: 0;
-  background: #444;
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
+  white-space: nowrap;
   overflow: hidden;
+  text-overflow: ellipsis;
 }
-.fix:hover, .fix.sel { border-color: #cfe6ff; }
 
 /*
-  A RUNG, NOT A SHADE.
+  THE TARGET, AND THE VERDICT AT EACH LEVEL.
 
-  Three of these — 3:1, 4.5:1, 7:1 — so each gets a third of the row and can
-  carry both the ratio it achieves and the rung it is. Taller than the old strip
-  because it now says two things instead of one, and there are three of them
-  rather than five.
+  Pressed is the target. The tick or cross is whether the selection passes at
+  that level, so "would it pass AAA" is answered without switching. Colour is
+  never the only signal: the mark carries it too.
 */
-.fix.rung {
+.badges { display: flex; flex-direction: column; gap: 4px; }
+.badge {
+  min-width: 54px;
+  min-height: 24px;
+  padding: 0 7px;
+  border-radius: 12px;
+  font-size: var(--fs-label);
+  font-weight: 600;
+  white-space: nowrap;
+  background: transparent;
+  border: 1px solid var(--line-soft);
+  color: var(--text-dim);
+}
+.badge.pass { border-color: var(--pass-strong); color: var(--pass-strong); }
+.badge.fail { border-color: var(--fail-strong); color: var(--fail-strong); }
+.badge[aria-pressed="true"] { background: var(--btn); color: var(--text); }
+.badge.pass[aria-pressed="true"] { background: var(--pass-tint); color: var(--pass-strong); }
+.badge.fail[aria-pressed="true"] { background: var(--fail-tint); color: var(--fail-strong); }
+.badge:hover { border-color: var(--text); }
+
+/* The middle of the panel: one of four, always the same height. */
+.mid { min-height: 88px; }
+
+.fix-grid { display: flex; flex-direction: column; gap: 4px; }
+.grid-head, .grid-row { display: flex; align-items: center; gap: 6px; }
+.grid-head { height: 12px; font-size: var(--fs-small); color: var(--text-dim); }
+.row-key { flex: 0 0 34px; font-size: var(--fs-small); color: var(--text-dim); }
+.col-key { flex: 1; min-width: 0; display: flex; align-items: center; gap: 4px; white-space: nowrap; }
+.key {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: #808080;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, .35);
+}
+
+/*
+  A FIX, PREVIEWED.
+
+  The swatch is the colour it would write, the hex says exactly which, and the
+  second line says how big a change that is. Blue marks the smallest change.
+  A move that cannot pass is dashed, quiet, and says why.
+*/
+.fix-cell {
+  flex: 1;
+  min-width: 0;
   height: 34px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 0 5px;
+  border-radius: 4px;
+  border: 1px solid var(--btn);
+  background: var(--btn);
+  color: var(--text);
+  text-align: left;
+}
+.fix-cell:hover { background: var(--btn-hover); border-color: var(--btn-hover); }
+/* #c8c8c8 is 4.90 on --btn and 3.99 on the hover grey; this is 4.62 there. */
+.fix-cell:hover .l2 { color: #d8d8d8; }
+.fix-cell .l1 {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--fs-label);
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+.fix-cell .l2 { font-size: var(--fs-small); line-height: 1; color: var(--text-on-btn); white-space: nowrap; }
+/* At the narrowest dock a long reason shortens rather than spilling out of its
+   button. The full sentence is always in the tooltip. */
+.fix-cell { overflow: hidden; }
+.fix-cell .l1, .fix-cell .l2 { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.fix-cell .sw {
+  flex: 0 0 11px;
+  width: 11px;
+  height: 11px;
+  border-radius: 2px;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, .4);
+}
+.fix-cell.best,
+.fix-cell.best:hover { background: var(--accent); border-color: var(--accent); color: #fff; }
+.fix-cell.best .l2 { color: #fff; }
+.fix-cell.best .sw { box-shadow: 0 0 0 1px rgba(255, 255, 255, .85); }
+.fix-cell.off,
+.fix-cell.off:hover {
+  background: transparent;
+  border: 1px dashed #5a5a5a;
+  color: var(--text-faint);
+  cursor: default;
+}
+.fix-cell.off .l2 { color: var(--text-faint); }
+
+.pass-block {
+  display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 1px;
+  gap: 6px;
+  border-radius: 4px;
+  background: var(--pass-tint);
+  border: 1px solid rgba(56, 186, 144, .35);
 }
-.rung-ratio {
-  font-size: var(--fs-label);
-  line-height: 1;
-  font-variant-numeric: tabular-nums;
-}
-/* Sits below the colour on a strip of chrome, so it reads whatever the swatch
-   above it happens to be. */
-.rung-label {
-  font-size: 9px;
-  line-height: 1;
-  color: #fff;
-  background: rgba(0, 0, 0, .55);
-  border-radius: 2px;
-  padding: 1px 3px;
-  font-variant-numeric: tabular-nums;
-}
+.pass-title { font-size: 14px; font-weight: 600; color: var(--pass-strong); }
+.pass-note { font-size: var(--fs-label); color: var(--text-dim); }
 
-/* Already cleared, or out of reach: an outline rather than a colour, because
-   there is no colour to show and pretending otherwise invites a click. */
-.fix.rung.done,
-.fix.rung.blocked {
-  border-color: var(--line-soft);
-  cursor: default;
-}
-.fix.rung.done .rung-ratio { color: var(--pass); font-size: var(--fs-body); }
-.fix.rung.done .rung-label,
-.fix.rung.blocked .rung-label { background: none; color: var(--text-dim); }
-.fix.rung.blocked .rung-ratio { color: var(--text-faint); }
-.fix.rung.done:hover,
-.fix.rung.blocked:hover { border-color: var(--line-soft); }
-
-/* Why a rendered colour is not the authored one. Grouping is how people
-   organise work; it should not cost them an explanation. */
-.appearance-note {
-  margin: 0 10px;
-  padding: 7px 9px;
-  background: #34302a;
-  border-left: 2px solid var(--warn);
-  color: var(--warn-text);
-  font-size: var(--fs-label);
-  line-height: 1.45;
-}
-.appearance-note .link-btn { display: block; margin-top: 4px; color: var(--warn-text); }
-.appearance-note .link-btn:hover { color: #fff; }
-/* The outlined type note ends "Grade it as" and offers two answers in the
-   sentence, so its buttons sit inline rather than each on a line of its own. */
-#outline-note .link-btn { display: inline-block; margin: 2px 10px 0 0; }
-#outline-note span { margin-right: 4px; }
-
-/* The outcome line, on its own. Empty most of the time, so it reserves nothing
-   until there is something to say. */
-.standalone-note:empty { display: none; }
-.standalone-note { padding: 6px 10px 0; }
-
-/* The verdict line, when the artwork does not clear the target. Colour alone
-   is never the signal — the word "needs" carries it — but the two agreeing
-   makes the state readable at a glance. */
-.verdict-note.verdict-short { color: var(--fail); }
-.options {
-  border-top: 1px solid var(--line);
-  background: #3d3d3d;
-  padding: 4px 0 10px;
-}
-.opt-group { padding: 8px 10px 0; }
-.opt-label { font-size: var(--fs-label); color: var(--text-dim); margin-bottom: 5px; }
-.seg { display: flex; gap: 4px; }
-.seg button {
-  flex: 1;
-  background: var(--btn);
-  border: 0;
-  color: var(--text-on-btn);
-  font-size: var(--fs-label);
-  padding: 5px 0;
-  border-radius: 3px;
-}
-.seg button.on { background: var(--accent); color: #fff; }
-
-.opt-check {
+.message-block {
   display: flex;
+  flex-direction: column;
+  justify-content: center;
   gap: 8px;
-  padding: 10px 10px 0;
-  font-size: var(--fs-body);
-  cursor: pointer;
+  padding: 8px 10px;
+  border-radius: 4px;
+  border: 1px dashed var(--line-soft);
 }
-.opt-check input { margin: 2px 0 0; }
-.opt-check em { display: block; font-style: normal; font-size: var(--fs-label); color: var(--text-dim); margin-top: 2px; }
-.options .note { padding: 8px 10px 0; }
+.message { font-size: var(--fs-label); line-height: 1.4; color: var(--text); }
+.message-actions { display: flex; gap: 6px; }
 
-.link-btn {
-  background: none;
+.soft-btn {
+  min-height: 24px;
+  padding: 0 10px;
   border: 0;
-  padding: 0;
+  border-radius: 4px;
+  background: var(--btn);
+  color: var(--text);
   font-size: var(--fs-label);
-  font-family: inherit;
-  color: var(--text-faint);
-  text-decoration: underline dotted;
 }
-.link-btn:hover { color: var(--accent-text); }
+.soft-btn:hover { background: var(--btn-hover); }
+
+/* ---- picking ------------------------------------------------------------ */
+
+.pick-block { display: flex; gap: 10px; }
 
 /*
-  Who made it. Last thing in the popover, nothing in the main view.
-
-  The links wrap rather than sitting on one row, because at the panel's 220px
-  minimum two of them do not fit and a credit line is not worth a scrollbar.
+  The loupe. A square beside the instruction, big enough to aim with. NO height
+  transition: the canvas takes its backing store from the element, so it must
+  be at full size before anything is drawn into it.
 */
-.credit {
-  color: var(--text-dim);
-  font-size: var(--fs-label);
-  line-height: 1.5;
-  padding-top: 12px;
+.snapshot-frame {
+  position: relative;
+  flex: 0 0 88px;
+  width: 88px;
+  height: 88px;
+  background: #2f2f2f;
+  border-radius: 6px;
+  overflow: hidden;
 }
-.credit-links { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-top: 3px; }
-.credit-version { display: block; margin-top: 4px; }
-
-
-.tool-btn.on, .icon-btn.on { background: var(--accent); color: #fff; }
-
+.snapshot-frame.picking { cursor: crosshair; }
+/* Armed: a live ring over the canvas. A pseudo element, so it stacks above the
+   pixels instead of being painted underneath them. */
+.snapshot-frame.tracking::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  box-shadow: inset 0 0 0 2px var(--accent);
+  border-radius: inherit;
+  pointer-events: none;
+}
+#snapshot { display: block; width: 100%; height: 100%; }
 .snapshot-empty {
   position: absolute;
   inset: 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  text-align: center;
-  padding: 0 14px;
   font-size: var(--fs-label);
-  line-height: 1.45;
-  color: #a0a0a0;   /* 4.99 on the pane below it; #8f8f8f was 4.14 */
+  color: var(--text-faint);
   background: #2f2f2f;
   pointer-events: none;
 }
-
-/* Options popover — modelled on Illustrator's own panel menus: anchored under
-   the gear, floating over the content, dismissed by clicking away or Esc. */
-.scrim {
-  position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, .35);
-  z-index: 40;
-}
-.popover {
+.marker {
   position: absolute;
-  top: 30px;
-  right: 8px;
-  left: 8px;
-  z-index: 50;
-  background: #3d3d3d;
-  border: 1px solid #1e1e1e;
-  border-radius: 4px;
-  box-shadow: 0 6px 20px rgba(0, 0, 0, .5);
-  padding: 0 0 10px;
-  max-height: calc(100vh - 46px);
-  overflow-y: auto;
+  width: 11px;
+  height: 11px;
+  margin: -6px 0 0 -6px;
+  border-radius: 50%;
+  border: 1.5px solid #fff;
+  pointer-events: none;
+  box-shadow: 0 0 0 1px rgba(0,0,0,.55);
 }
-.popover-head {
+.marker-bg { border-color: var(--accent); }
+
+.pick-side { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.pick-step { font-size: var(--fs-body); color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pick-hint {
+  min-height: 15px;
+  font-size: var(--fs-label);
+  color: var(--text-dim);
+  line-height: 1.35;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pick-hint .live-hex,
+.pick-hint .live-ratio { color: var(--text); }
+.pick-hint .live-fail { color: var(--fail); }
+.pick-hint .live-pass { color: var(--pass); }
+
+.pick-slot {
+  height: 22px;
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 8px 8px 8px 10px;
-  border-bottom: 1px solid #4a4a4a;
-  font-size: var(--fs-body);
-  color: var(--text);
-  position: sticky;
-  top: 0;
-  background: #3d3d3d;
+  padding: 0 6px;
+  border-radius: 4px;
+  border: 1px dashed #5a5a5a;
+  background: transparent;
+  color: var(--text-faint);
+  font-size: var(--fs-label);
+  white-space: nowrap;
+  overflow: hidden;
 }
-.popover-head span { flex: 1; }
-.bar { position: relative; }
+.pick-slot.on { border: 1px solid var(--accent); color: var(--text); }
+.pick-slot.done { border-style: solid; border-color: var(--btn); color: var(--text); }
+.pick-dot {
+  flex: 0 0 11px;
+  width: 11px;
+  height: 11px;
+  border-radius: 2px;
+  border: 1px solid rgba(255, 255, 255, .35);
+  background: transparent;
+}
 
-/* Capture problems live here, not in the transient hint. A background preview
-   completing must never wipe the explanation for something the user just did. */
+/* Capture problems live here, not in the transient readout. */
 .capture-note {
-  margin-top: 6px;
   padding: 6px 8px;
   background: var(--warn-bg);
   border-left: 2px solid var(--warn);
@@ -837,3 +385,285 @@ button { font-family: inherit; cursor: pointer; }
   -webkit-user-select: text;
   user-select: text;
 }
+
+/* ---- notes -------------------------------------------------------------- */
+
+.note { font-size: var(--fs-label); color: var(--text-dim); line-height: 1.45; }
+.dim { color: var(--text-faint); }
+
+.notice {
+  background: var(--warn-bg);
+  border-left: 2px solid var(--warn);
+  color: var(--warn-text);
+  font-size: var(--fs-label);
+  line-height: 1.45;
+  padding: 6px 10px;
+}
+/* A standing caveat, not a problem: same slot, quieter voice. */
+.notice.soft {
+  background: transparent;
+  border-left-color: var(--line-soft);
+  color: var(--text-dim);
+  padding: 2px 10px;
+}
+.appearance-note {
+  padding: 7px 9px;
+  background: var(--warn-bg);
+  border-left: 2px solid var(--warn);
+  color: var(--warn-text);
+  font-size: var(--fs-label);
+  line-height: 1.45;
+}
+.appearance-note .link-btn { display: block; margin-top: 4px; color: var(--warn-text); }
+.appearance-note .link-btn:hover { color: #fff; }
+#outline-note .link-btn { display: inline-block; margin: 2px 10px 0 0; }
+#outline-note span { margin-right: 4px; }
+/* The outcome line. Empty most of the time, so it takes no room until it has
+   something to say. */
+.standalone-note:empty { display: none; }
+
+/* ---- the tools row ------------------------------------------------------ */
+
+.tools { display: flex; align-items: center; gap: 6px; min-height: 28px; }
+.hint {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--fs-label);
+  color: var(--text-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.undo-btn,
+.update-btn {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.update-btn {
+  padding: 0 8px;
+  border: 0;
+  border-radius: 4px;
+  background: var(--accent);
+  color: #fff;
+  font-size: var(--fs-label);
+  font-weight: 600;
+}
+.update-btn svg { flex-shrink: 0; }
+.update-btn.quiet { background: var(--btn); color: var(--text); font-weight: normal; }
+.update-note:empty { display: none; }
+.back-btn { flex: 1; min-width: 0; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.icon-btn {
+  background: none;
+  border: 0;
+  color: var(--text-dim);
+  line-height: 1;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 3px 5px;
+  border-radius: 3px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.icon-btn svg { display: block; }
+.icon-btn:hover { color: #fff; background: var(--btn); }
+.icon-btn.tool { flex: 0 0 28px; width: 28px; height: 28px; background: var(--btn); color: var(--text); }
+.icon-btn.tool:hover { background: var(--btn-hover); }
+.icon-btn.on, .icon-btn.tool.on { background: var(--accent); color: #fff; }
+
+/* Speaks only when something needs saying, and gives way first. */
+.status {
+  font-size: var(--fs-label);
+  color: var(--text-dim);
+  white-space: nowrap;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.status.busy { color: var(--accent-text); }
+.status.err { color: var(--fail); }
+
+/* ------------------------------------------------------------------------ */
+/* Details                                                                   */
+/* ------------------------------------------------------------------------ */
+
+.details {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px;
+  background: var(--details);
+  border-top: 1px solid var(--line);
+}
+
+.matrix { border-collapse: collapse; font-size: var(--fs-label); width: 100%; }
+.matrix th { color: var(--text-dim); font-weight: normal; padding: 0 4px 2px; }
+.matrix td { padding: 2px 5px; color: var(--text-dim); text-align: center; }
+/* Row labels are <th scope="row"> so each result is announced with its size. */
+.matrix th[scope="row"] { text-align: left; padding: 2px 6px 2px 0; }
+.matrix .yes { color: var(--pass); }
+.matrix .no { color: var(--fail); }
+/* The target level's column: a tint, so pass and fail read the same in both. */
+.matrix col.sel { background: rgba(20, 115, 230, .14); }
+.matrix th.sel { color: var(--accent-text); font-weight: 600; }
+.verdict-note.verdict-short { color: var(--fail); }
+
+.slider-block { display: flex; flex-direction: column; gap: 4px; }
+.slider-head { display: flex; align-items: center; gap: 6px; }
+.slider-name { flex: 1; font-size: var(--fs-label); color: var(--text); }
+/* Click to copy. Selecting the hex by hand is impossible: the panel disables
+   text selection so a pick cannot drag select. */
+.hex-btn {
+  position: relative;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 6px;
+  border: 1px solid rgba(255, 255, 255, .14);
+  border-radius: 3px;
+  background: #3a3a3a;
+  color: var(--text);
+  font-size: var(--fs-label);
+  cursor: copy;
+}
+.hex-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  background: #808080;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, .35);
+}
+.hex { font-variant-numeric: tabular-nums; }
+.hex-btn.copied::after {
+  content: "copied";
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: inherit;
+  background: var(--accent);
+  color: #fff;
+}
+.slider-note {
+  font-size: var(--fs-small);
+  color: var(--text-dim);
+  min-height: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The marks layer sits over the track without eating the drag. */
+.track-wrap { position: relative; display: block; }
+.marks { position: absolute; left: 0; right: 0; top: 0; bottom: 0; pointer-events: none; }
+/* A threshold drawn ON the track, a target you can click. */
+.mark {
+  position: absolute;
+  top: 2px;
+  width: 2px;
+  height: 12px;
+  margin-left: -1px;
+  border-radius: 1px;
+  background: var(--text);
+  pointer-events: auto;
+  cursor: pointer;
+}
+.mark.aa { background: var(--pass); }
+.mark.aaa { background: var(--accent-text); }
+/* The stretch of the track that clears the target, visible before any drag. */
+.zone {
+  position: absolute;
+  top: 6px;
+  height: 5px;
+  border-radius: 2px;
+  background: var(--pass);
+  opacity: .55;
+}
+.details input[type=range] {
+  width: 100%;
+  margin: 0;
+  height: 16px;
+  background: transparent;
+  -webkit-appearance: none;
+  appearance: none;
+}
+.details input[type=range]::-webkit-slider-runnable-track {
+  height: 5px;
+  border-radius: 3px;
+  background: var(--sunken);
+  border: 1px solid var(--line);
+}
+.details input[type=range]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 11px;
+  height: 11px;
+  margin-top: -4px;
+  border-radius: 50%;
+  background: var(--text);
+  border: 1px solid var(--line);
+  cursor: grab;
+}
+.details input[type=range]:active::-webkit-slider-thumb { cursor: grabbing; }
+.details input[type=range]:disabled { opacity: .35; }
+.details input[type=range]:disabled::-webkit-slider-thumb { cursor: not-allowed; }
+.legend { font-size: var(--fs-label); color: var(--text-dim); line-height: 1.4; }
+
+/* ------------------------------------------------------------------------ */
+/* The footnote                                                              */
+/* ------------------------------------------------------------------------ */
+
+.footnote {
+  margin-top: auto;
+  background: var(--details);
+  border-top: 1px solid var(--line);
+  font-size: var(--fs-label);
+  color: var(--text-dim);
+  line-height: 1.5;
+}
+.footnote > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 3px 10px;
+  cursor: pointer;
+  list-style: none;
+}
+.footnote > summary::-webkit-details-marker { display: none; }
+.footnote > summary:focus-visible {
+  outline-offset: -3px;
+  border-radius: 0;
+  box-shadow: inset 0 0 0 5px rgba(0, 0, 0, .75);
+}
+.footnote > summary:hover,
+.footnote[open] > summary { color: var(--text); }
+.conformance { flex: 1; min-width: 0; letter-spacing: .01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.credit-version { flex-shrink: 0; white-space: nowrap; }
+.thresholds { padding: 2px 10px 10px; }
+.thresholds p { margin: 0 0 7px; }
+.thresholds dl { margin: 0 0 7px; }
+.thresholds dt { color: var(--text); margin-top: 5px; }
+.thresholds dd { margin: 0 0 0 10px; }
+.spec-note:empty { display: none; }
+.spec-note { margin-top: 4px; word-break: break-all; -webkit-user-select: text; user-select: text; }
+
+.link-btn {
+  background: none;
+  border: 0;
+  padding: 0;
+  font-size: var(--fs-label);
+  font-family: inherit;
+  color: var(--text-dim);
+  text-decoration: underline dotted;
+}
+.link-btn:hover { color: var(--accent-text); }

@@ -2,12 +2,12 @@
 <ExtensionManifest
     Version="7.0"
     ExtensionBundleId="com.umbracontrastchecker.panel"
-    ExtensionBundleVersion="1.14.0"
+    ExtensionBundleVersion="1.15.0"
     ExtensionBundleName="Umbra Contrast Checker"
     xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
 
   <ExtensionList>
-    <Extension Id="com.umbracontrastchecker.panel.main" Version="1.14.0" />
+    <Extension Id="com.umbracontrastchecker.panel.main" Version="1.15.0" />
   </ExtensionList>
 
   <ExecutionEnvironment>
@@ -48,11 +48,11 @@
           <Menu>Umbra Contrast Checker</Menu>
           <Geometry>
             <Size>
-              <Height>660</Height>
+              <Height>340</Height>
               <Width>240</Width>
             </Size>
             <MinSize>
-              <Height>420</Height>
+              <Height>200</Height>
               <Width>220</Width>
             </MinSize>
             <MaxSize>

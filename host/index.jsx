@@ -2236,12 +2236,70 @@ function guarded(name, fn) {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Updates
+//
+// The panel has the browser download the new release, then needs two things it
+// cannot do from a webview: see the Downloads folder, and open a file with the
+// application the system has for it. Both are narrow on purpose. The finder
+// only lists .zxp files with Umbra's own name, and the opener only opens a .zxp
+// sitting directly in that folder. The panel checks the file's SHA-256 against
+// GitHub's before it ever asks for the open.
+// ---------------------------------------------------------------------------
+
+function downloadsFolder() {
+    var f = new Folder('~/Downloads');
+    if (!f.exists) f = Folder.desktop;
+    return f;
+}
+
+function wcagFindDownload(prefix, sinceMs, size) {
+  return guarded('wcagFindDownload', function () {
+        if (!/^UmbraContrastChecker-(macOS|Windows)$/.test(String(prefix))) {
+            return toJson({ ok: false, error: 'refused name' });
+        }
+        var dir = downloadsFolder();
+        var files = dir.getFiles(prefix + '*.zxp');
+        var best = null, bestTime = -1;
+        for (var i = 0; i < files.length; i++) {
+            var f = files[i];
+            if (!(f instanceof File)) continue;
+            var t = 0;
+            try { t = f.modified.getTime(); } catch (e) { t = 0; }
+            if (t < Number(sinceMs)) continue;
+            // A browser writes to a temporary name and renames when it is done,
+            // so the right size under the right name means the file is complete.
+            if (Number(size) > 0 && f.length !== Number(size)) continue;
+            if (t > bestTime) { best = f; bestTime = t; }
+        }
+        return toJson({ ok: true, path: best ? best.fsName : '', folder: dir.fsName });
+  });
+}
+
+function wcagOpenDownload(path) {
+  return guarded('wcagOpenDownload', function () {
+        var f = new File(String(path));
+        var dir = downloadsFolder();
+        if (!f.exists || !/^UmbraContrastChecker-(macOS|Windows).*\.zxp$/i.test(f.name) ||
+            f.parent.fsName !== dir.fsName) {
+            return toJson({ ok: false, error: 'refused' });
+        }
+        return toJson({ ok: !!f.execute() });
+  });
+}
+
+function wcagRevealDownloads() {
+  return guarded('wcagRevealDownloads', function () {
+        return toJson({ ok: !!downloadsFolder().execute() });
+  });
+}
+
 function wcagPing() {
   return guarded('wcagPing', function () {
         var doc = activeDoc();
         return toJson({
             ok: true,
-            version: '1.14.0',
+            version: '1.15.0',
             appVersion: (function () { try { return String(app.version); } catch (e) { return '?'; } })(),
             hasDocument: doc !== null,
             // The panel writes its captures here, so it needs a writable path.
@@ -2979,6 +3037,18 @@ function wcagReleaseSelection() {
             return toJson({ ok: true, restored: 0, skipped: 'text cursor' });
         }
         if (!held.length) return toJson({ ok: true, restored: 0, held: 0 });
+
+        /*
+          The click left a text cursor in a frame. Whoever did that is about to
+          type or paste, and putting the old selection back pulled them out of
+          the text, so the paste went nowhere. Leave the cursor where it is.
+        */
+        try {
+            var current = doc.selection;
+            if (current && String(current.typename) === 'TextRange') {
+                return toJson({ ok: true, restored: 0, held: held.length, skipped: 'editing text' });
+            }
+        } catch (e4) {}
 
         // The click moved to another document. Its selection is not ours to
         // clear, and these items are not its to hold.

@@ -7,7 +7,7 @@
 A free contrast checker that lives inside Adobe Illustrator. Select your text and it tells you if it passes WCAG. If it doesn't, it shows you how to fix it and changes the color for you.
 
 <p align="center">
-  <img src="docs/images/panel.png" width="300" alt="The Umbra panel checking white text on a teal background. It reads 4.12 to 1, which fails AA for body text and passes for large text and icons. Below are the two colors with hue, saturation and brightness sliders, and the brightness tracks are marked where each color starts to pass.">
+  <img src="docs/images/panel.png" width="300" alt="The Umbra panel checking white text on a teal background. It reads 4.12 to 1 and fails both AA and AAA. Below are four fix buttons. Background darker to #0D857C is highlighted as the smallest change. Text darker to #131313 is a big change. Text lighter and background lighter are dashed because they can't pass.">
 </p>
 
 ## Why I made this
@@ -28,7 +28,7 @@ It's not perfect, but I use it every day. It's free, and it'll stay free.
 
 To update later, install the new file the same way. It replaces the old one. Every version is on the [Releases](../../releases) page.
 
-Works with Illustrator 2020 or newer on macOS and Windows. No account, no subscription, no internet needed.
+Works with Illustrator 2020 or newer on macOS and Windows. No account, no subscription. It works offline, and once a day it asks GitHub if there's a newer version. You can turn that off in the panel menu.
 
 On a Mac, the first time you use the eyedropper, macOS asks for Screen Recording permission for Illustrator. Turn it on in System Settings under Privacy & Security, then click the eyedropper again.
 
@@ -36,10 +36,14 @@ Stuck? [INSTALL.md](INSTALL.md) covers installing without a ZXP installer and fi
 
 ## How to use it
 
-- **Select your text.** Umbra finds the shape behind it and shows the contrast ratio, graded for body text, large text and icons.
-- **Set your target.** The AA and AAA switch at the top picks what you're aiming for.
-- **Fix it.** Click a mark on a brightness slider, or drag until the ratio turns green. If no brightness works, Umbra offers colors that do. The new color goes straight onto your artwork, and Cmd Z (Ctrl Z on Windows) takes it back.
-- **Eyedrop anything.** The eyedropper magnifies whatever is under your pointer, so you can check text over photos and gradients too.
+- **Select your text.** Umbra finds the shape behind it and shows the contrast ratio.
+- **Check both levels at a glance.** The AA and AAA badges show a check or a cross. Click one to make it your target.
+- **Fix it your way.** Four buttons, text darker, text lighter, background darker and background lighter. Each one shows the exact color first, and the blue one is the smallest change. Click it and the color goes straight onto your artwork. Undo puts it back.
+- **Fine tune in details.** The chevron opens the full results table and a brightness slider for each color, with the passing range marked.
+- **Pick colors from anything.** The eyedropper asks for the text, then the background, and magnifies what's under your pointer, so you can check text over photos and gradients too.
+- **Settings are in the panel menu,** at the top right of the panel, like any other Illustrator panel. Right click to copy colors, or both as CSS.
+
+When a new version is out, an Update button shows up. One click downloads it, checks it, and opens it in your ZXP installer.
 
 ## What it handles
 
@@ -47,7 +51,7 @@ Stuck? [INSTALL.md](INSTALL.md) covers installing without a ZXP installer and fi
 - Opacity and blend modes, so the number matches what you actually see.
 - Text over a gradient, checked at its worst spot instead of an average.
 - Clipping masks, Draw Inside, compound paths and filled text boxes.
-- Screen and print sizes. RGB files use web sizes and CMYK files use print sizes, and you can switch it in the panel options.
+- Screen and print sizes. RGB files use web sizes and CMYK files use print sizes, and you can switch it in the panel menu.
 - Outlined type. Umbra asks whether it's body or large text instead of guessing.
 - Big, busy files. Version 1.14 reads them in a few seconds, where older versions gave up.
 
@@ -57,7 +61,7 @@ When Umbra can't read a color, it won't show a number. A green check on somethin
 
 ## Found a bug?
 
-[Open an issue](../../issues) with your panel version, which is at the bottom of the gear menu, and what was behind the text. A wrong number is the bug I want to hear about first.
+[Open an issue](../../issues) with your panel version, which is at the bottom of the panel, and what was behind the text. A wrong number is the bug I want to hear about first.
 
 ## License
 
