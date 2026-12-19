@@ -489,6 +489,13 @@ function makeHost() {
     var lastWatch = '';
     var docStem = 'Sample Layout.ai#1';
 
+    /*
+      The one place this mock states a version. The hygiene suite holds it to
+      the manifest, so a release bump that forgets this file fails loudly
+      instead of quietly making the update tests meaningless.
+    */
+    var VERSION = '1.15.1';
+
     // What GitHub says the latest release is. The current version by default,
     // so nothing offers an update unless a test asks for one.
     function releaseFor(tag) {
@@ -503,7 +510,7 @@ function makeHost() {
             })
         };
     }
-    var release = releaseFor('v1.15.0');
+    var release = releaseFor('v' + VERSION);
     var releaseOffline = false;
     var fetches = [];
     var downloads = [];
@@ -520,7 +527,7 @@ function makeHost() {
                 return { ok: true };
             case 'wcagPing':
                 return {
-                    ok: true, version: '1.15.0', appVersion: '30.7.0',
+                    ok: true, version: VERSION, appVersion: '30.7.0',
                     hasDocument: scenario !== 'nodoc',
                     tempFolder: '/tmp',
                     os: 'Macintosh OS 26.5.2/64'

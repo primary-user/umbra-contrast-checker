@@ -1280,6 +1280,22 @@
                 ? 'No single text colour clears ' + target + ':1 along this whole gradient. ' +
                   'Shorten the ramp, or sample the part the text sits on.'
                 : 'No single change reaches ' + target + ':1. Pick another colour, or change both.', false);
+        } else {
+            /*
+              A fix exists now, so anything this branch said last time is no
+              longer true, and nothing else was clearing it.
+
+              Left behind, the note sat under a grid that plainly offered a fix,
+              and it quoted whatever target was in force when it was written. On
+              large text needing 3:1 it still read "No single change reaches
+              4.5:1", because that is what the previous selection needed. Two
+              contradictory sentences about the same artwork, one of them a
+              number from a reading that is gone.
+
+              Cleared without `sticky`, so the confirmation of a change just
+              applied, which holds the line for a moment, still gets its moment.
+            */
+            setFixNote('', false);
         }
     }
 
@@ -1376,7 +1392,14 @@
 
         var hint = '';
         if (picking) hint = 'Esc cancels.';
-        else if (state.bestFix) hint = 'Blue is the smallest change.';
+        /*
+          "Blue is the smallest change" named a colour in a panel whose whole
+          subject is colour, next to a grid of orange swatches and hex values.
+          It read as a statement about the artwork, and the obvious reply was
+          that no blue is selected. The highlight is a state, so the legend now
+          describes the state.
+        */
+        else if (state.bestFix) hint = 'Highlighted is the smallest change.';
         else if (state.fixes.length) hint = 'No single change passes.';
         else if (state.payload && state.payload.ok) hint = 'Pick colors to check more.';
         setText('hint', hint);
@@ -3760,12 +3783,33 @@
             now: now,
             isMac: function () { return BRIDGE.isMac(); },
             current: function () { return state.version; },
+            /*
+              Ten seconds, then give up.
+
+              A refused connection rejects immediately, which is the easy case.
+              A network that silently drops packets, which is what a captive
+              portal or a corporate filter usually does, leaves fetch pending
+              with no deadline of its own, and the Update button sat on
+              "checking" for the rest of the session. The panel kept working
+              throughout, because this is off the main path, but a button that
+              never resolves is still a broken button.
+            */
             fetchJson: function (url) {
-                return window.fetch(url, { headers: { Accept: 'application/vnd.github+json' } })
-                    .then(function (res) {
-                        if (!res.ok) throw new Error('HTTP ' + res.status);
-                        return res.json();
-                    });
+                var opts = { headers: { Accept: 'application/vnd.github+json' } };
+                var killer = null;
+                if (typeof window.AbortController === 'function') {
+                    var ac = new window.AbortController();
+                    opts.signal = ac.signal;
+                    killer = window.setTimeout(function () { ac.abort(); }, 10000);
+                }
+                return window.fetch(url, opts).then(function (res) {
+                    if (killer !== null) window.clearTimeout(killer);
+                    if (!res.ok) throw new Error('HTTP ' + res.status);
+                    return res.json();
+                }, function (err) {
+                    if (killer !== null) window.clearTimeout(killer);
+                    throw err;
+                });
             },
             openExternal: function (url) { return BRIDGE.openExternal(url); },
             findDownload: function (prefix, since, size) {

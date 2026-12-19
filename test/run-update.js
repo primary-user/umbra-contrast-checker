@@ -113,7 +113,12 @@ function harness(opts) {
             return Promise.resolve(findCalls >= (opts.arrivesOnTry || 2) && opts.download ? opts.download : '');
         },
         readBase64: (p) => files[p] ? files[p].toString('base64') : null,
-        openFile: (p) => { t.opened.push(p); return Promise.resolve(opts.openWorks !== false); },
+        openFile: (p) => {
+            t.opened.push(p);
+            // A host call that fails outright, rather than answering false.
+            if (opts.openThrows) return Promise.reject(new Error('host call failed'));
+            return Promise.resolve(opts.openWorks !== false);
+        },
         subtle: crypto.webcrypto.subtle,
         prefs,
         savePrefs: () => { t.saved = Object.assign({}, prefs); },
@@ -222,6 +227,62 @@ function harness(opts) {
     t.u.install();
     t.u.cancel();
     ok(t.u.view.phase === 'available', 'Cancel goes back to offering the update');
+
+    // -----------------------------------------------------------------------
+    section('a failed check still counts as a check');
+    /*
+      The attempt used to be recorded only when the request succeeded, so a
+      failure left the panel due again immediately. Offline that meant a
+      pointless request on every launch. Against a repository name that answers
+      404 forever it meant an unthrottled request on every launch, and sixty an
+      hour per address is all the unauthenticated API allows a whole studio.
+    */
+    t = harness({ offline: true });
+    await t.u.check();
+    ok(t.prefs.lastCheck === 1e12, 'a failed check records the attempt', t.prefs.lastCheck);
+    ok(t.saved && t.saved.lastCheck === 1e12, 'and writes it to disk');
+    const fetchesAfterFailure = t.fetches;
+    t.now += 60 * 60 * 1000;
+    await t.u.check();
+    ok(t.fetches === fetchesAfterFailure, 'so an hour later it does not ask again', t.fetches);
+    t.now += 20 * 60 * 60 * 1000;
+    await t.u.check();
+    ok(t.fetches === fetchesAfterFailure + 1, 'but the next day it does');
+
+    t = harness({ offline: true });
+    await t.u.check();
+    await t.u.check(true);
+    ok(t.fetches === 2, 'asking explicitly still works inside the window', t.fetches);
+
+    // -----------------------------------------------------------------------
+    section('one request at a time');
+    /*
+      A network that drops packets rather than refusing them holds a fetch open
+      for a long time. Pressing the menu item twice should not open a second
+      connection to the same address.
+    */
+    let release2 = null;
+    t = harness({});
+    t.u.check(true);
+    const inFlight = t.fetches;
+    t.u.check(true);
+    ok(t.fetches === inFlight, 'a check started while one is in flight does not start another', t.fetches);
+    ok(t.u.view.phase === 'checking', 'and the panel still says it is checking', t.u.view.phase);
+
+    // -----------------------------------------------------------------------
+    section('the install hands back control however it fails');
+    /*
+      The rejection handler covered only the search for the file. A host call
+      that threw after that left the button reading "Checking the file…"
+      forever, with an unhandled rejection behind it.
+    */
+    t = harness({ download: DL, files: { [DL]: ZXP }, openThrows: true });
+    await t.u.check();
+    t.u.install();
+    await t.tick(2);
+    ok(t.u.view.phase !== 'verifying', 'a host call that throws does not leave it stuck on verifying', t.u.view.phase);
+    ok(t.u.view.phase === 'missing' && /Downloads/.test(t.u.view.message),
+        'it points at the Downloads folder instead', t.u.view.message);
 
     // -----------------------------------------------------------------------
     section('the host side');

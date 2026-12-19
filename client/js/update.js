@@ -177,12 +177,34 @@
             if (!force && !dueForCheck(deps.prefs, now)) return Promise.resolve(view);
             var current = deps.current();
             if (!current) return Promise.resolve(view);
-            if (view.phase === 'downloading' || view.phase === 'verifying') return Promise.resolve(view);
+            /*
+              'checking' belongs in this guard. Without it, a second check
+              started while the first was still in flight ran its own request,
+              and a network that drops packets rather than refusing them holds a
+              fetch open for a long time. Pressing "Check for updates now"
+              twice should not open two connections.
+            */
+            if (view.phase === 'checking' || view.phase === 'downloading' ||
+                view.phase === 'verifying') return Promise.resolve(view);
+
+            /*
+              The attempt is recorded BEFORE the request, not after a successful
+              one. Recorded only on success, a failure left `lastCheck` where it
+              was, so the panel was still due on the next launch and asked again
+              every single time Illustrator opened. Offline that is merely
+              wasteful. Against a wrong repository name, which answers 404
+              forever, it is an unthrottled request on every launch, and the
+              unauthenticated API allows sixty an hour per address, which a
+              studio behind one address shares.
+
+              One attempt per window, whatever the outcome. Asking explicitly
+              still works, because `force` skips `dueForCheck` entirely.
+            */
+            deps.prefs.lastCheck = now;
+            deps.savePrefs();
 
             set('checking');
             return deps.fetchJson(LATEST_URL).then(function (json) {
-                deps.prefs.lastCheck = now;
-                deps.savePrefs();
                 var r = readRelease(json, current, macNow());
                 if (!r.ok) { set(force ? 'failed' : 'idle', { message: force ? 'Couldn’t read the latest release.' : '' }); return view; }
                 if (r.newer) set('available', { release: r });
@@ -227,6 +249,21 @@
                 });
             }, function () {
                 watchTimer = deps.setTimeout(function () { watch(release); }, WATCH_EVERY_MS);
+            })
+            /*
+              The handler above belongs to findDownload alone. Everything after
+              it, hashing the file and handing it to the installer, had nothing
+              catching a rejection, so a host call that failed rather than
+              answering false left the button reading "Checking the file…" with
+              no way forward and an unhandled rejection behind it.
+
+              Every path out of this function now ends somewhere the user can
+              act on.
+            */
+            .then(null, function () {
+                if (view.phase === 'verifying' || view.phase === 'downloading') {
+                    set('missing', { message: 'Umbra could not open the download. Open it from your Downloads folder with your ZXP installer.' });
+                }
             });
         }
 

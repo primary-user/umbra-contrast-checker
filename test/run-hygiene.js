@@ -205,6 +205,16 @@ ok(bundleVersion === extVersion,
 ok(bundleVersion === hostVersion,
     'and the host reports the same version', bundleVersion + ' vs ' + hostVersion);
 
+/*
+  The mock reports a version too, and the update tests compare against it. Left
+  behind on a release bump it does not fail anything on its own, it just quietly
+  makes "is there a newer release" compare the new version against the old one
+  and stop meaning what it says. So it is held here with the other two.
+*/
+const mockVersion = (read('test/mock-host.js').match(/var VERSION = '([^']+)'/) || [])[1];
+ok(bundleVersion === mockVersion,
+    'and the mock host reports it as well', bundleVersion + ' vs ' + mockVersion);
+
 // ---------------------------------------------------------------------------
 section('the documentation describes the code that is here');
 

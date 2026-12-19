@@ -1,5 +1,50 @@
 # Changelog
 
+## 1.15.1
+
+Two fixes in the panel and four in the update check. Nothing in the measuring
+engine changed.
+
+### In the panel
+
+- **A note saying nothing could be fixed outlived the artwork it described.**
+  The line is written only when no single change reaches the target, and
+  nothing cleared it when one did. So it sat under a grid plainly offering a
+  fix, still quoting the target from a reading that was gone: on large text
+  needing 3:1 it read "No single change reaches 4.5:1", two contradictory
+  statements about the same artwork with a number belonging to neither.
+- **"Blue is the smallest change" named a colour.** In a panel whose entire
+  subject is colour, beside a grid of swatches and hex values, that reads as a
+  statement about the artwork, and the obvious reply is that no blue is
+  selected. The highlight is a state, so the legend now describes the state:
+  "Highlighted is the smallest change."
+
+### In the update check
+
+- **A failed update check now counts as a check.** The attempt was recorded only
+  when the request succeeded, so a failure left Umbra due again immediately and
+  it asked GitHub on every single launch. Offline that was merely wasteful.
+  Against an address that answers 404 it was an unthrottled request every time
+  Illustrator opened, and the unauthenticated API allows sixty an hour per
+  address, which a studio behind one address shares. One attempt per window now,
+  whatever the outcome. Asking from the menu still works immediately.
+- **The check gives up after ten seconds.** A refused connection fails fast. A
+  network that drops packets instead, which is what a captive portal or a
+  company filter usually does, left the request open with no deadline and the
+  button reading "checking" for the rest of the session.
+- **Two checks at once became one.** Pressing Check for updates now twice opened
+  two connections to the same address.
+- **The install always hands back control.** Only the search for the downloaded
+  file had anything catching a failure. A host call that failed after that left
+  the button reading "Checking the file…" with no way forward. Every path out
+  now ends somewhere you can act on.
+
+Also: the version is read from the manifest in the tests rather than typed into
+them, and the hygiene suite now holds the mock host to the same version as the
+manifest and the host. A version left behind in the mock did not fail anything
+on its own, it just quietly made "is there a newer release" compare the new
+version against the old one.
+
 ## 1.15.0
 
 - **A new, smaller panel.** The face of the panel is now the answer and the

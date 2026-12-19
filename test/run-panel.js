@@ -16,6 +16,19 @@ const { makeHost } = require('./mock-host');
 const ROOT = path.join(__dirname, '..');
 const CLIENT = path.join(ROOT, 'client');
 
+/*
+  Read from the manifest rather than written out here. A version typed into a
+  test is a second place to remember on every release, and the one that gets
+  forgotten: the About line failed on the 1.15.1 bump for no reason other than
+  the number. The hygiene suite already holds the manifest, the host and the
+  mock to the same value, so this follows all three.
+*/
+const VERSION = (fs.readFileSync(path.join(ROOT, 'CSXS', 'manifest.xml'), 'utf8')
+    .match(/ExtensionBundleVersion="([^"]+)"/) || [])[1];
+
+// The next patch release, for the update tests. Derived for the same reason.
+const NEWER = VERSION.replace(/(\d+)$/, (m) => String(Number(m) + 1));
+
 let pass = 0, fail = 0;
 const failures = [];
 const openWindows = [];   // panel.js runs setInterval; jsdom keeps node alive unless we close
@@ -259,7 +272,9 @@ async function probe(win) {
     c = cell(doc, 'bg-lighter');
     ok(c.off && /lowers contrast/.test(c.l2), 'background lighter says it would only lower contrast',
         JSON.stringify(c));
-    ok(/smallest change/.test(txt(doc, 'hint')), 'the tools row says what blue means', txt(doc, 'hint'));
+    ok(/smallest change/.test(txt(doc, 'hint')), 'the tools row says what the highlight means', txt(doc, 'hint'));
+    ok(!/blue/i.test(txt(doc, 'hint')),
+        'without naming a colour, in a panel whose subject is colour', txt(doc, 'hint'));
     ok(doc.querySelectorAll('#bg-marks .mark').length > 0, 'and the details slider still carries the thresholds');
 
     section('applying a fix, then undoing it');
@@ -450,6 +465,24 @@ async function probe(win) {
         txt(doc, 'fix-note'));
     ok(!/changing the background/.test(txt(doc, 'fix-note')),
         'and does not send the user to a gradient fill it cannot write', txt(doc, 'fix-note'));
+
+    /*
+      That note belongs to that artwork. Moving to artwork the panel CAN fix
+      has to take it away.
+
+      Nothing did. The branch that writes it runs only when no fix exists, and
+      there was no matching branch for when one does, so the sentence sat under
+      a grid plainly offering a fix, still quoting the target from a reading
+      that was gone. On large text needing 3:1 it read "No single change
+      reaches 4.5:1", which is two contradictory statements about the same
+      artwork and a number belonging to neither.
+    */
+    host.setScenario('teal');
+    await wait(1000);
+    ok(txt(doc, 'fix-note') === '',
+        'a note saying nothing can be fixed goes the moment something can', txt(doc, 'fix-note'));
+    ok(/smallest change/.test(txt(doc, 'hint')),
+        'and the tools row offers the fix instead', txt(doc, 'hint'));
 
     section('text that matches a colour inside the gradient fails there');
     /*
@@ -2103,7 +2136,7 @@ async function probe(win) {
     ok(/^<Menu>/.test(flyout) && /<\/Menu>$/.test(flyout), 'the panel builds a native panel menu', flyout.slice(0, 60));
     ['Aim for AA', 'Aim for AAA', 'Treat text as', 'Text sizes for', 'Measure what renders', 'Show details',
      'Check for updates daily', 'Check for updates now', 'How Umbra measures', 'Artchemy Labs', 'Support Umbra',
-     'About Umbra 1.15.0'].forEach(label => {
+     'About Umbra ' + VERSION].forEach(label => {
         ok(flyout.indexOf('Label="' + label + '"') >= 0, 'it offers ' + label);
     });
     ok(/Label="---"/.test(flyout), 'grouped with separators');
@@ -2132,10 +2165,10 @@ async function probe(win) {
         'the panel asks GitHub once at start up', JSON.stringify(host.fetches()));
     ok(doc.getElementById('btn-update').hidden && doc.getElementById('update-note').hidden,
         'and says nothing when it is up to date');
-    host.setRelease('v1.15.1');
+    host.setRelease('v' + NEWER);
     (await probe(win)).menu('update-now');
     await wait(120);
-    ok(!doc.getElementById('btn-update').hidden && txt(doc, 'update-label') === 'Update to 1.15.1',
+    ok(!doc.getElementById('btn-update').hidden && txt(doc, 'update-label') === 'Update to ' + NEWER,
         'a newer release puts an Update button in the tools row', txt(doc, 'update-label'));
     ({ win, doc, host, errors } = boot(null, true));
     await wait(250);
@@ -2151,16 +2184,18 @@ async function probe(win) {
 
     section('updates: the click opens the signed file in the browser');
     ({ win, doc, host, errors } = boot());
-    host.setRelease('v1.15.1');
+    host.setRelease('v' + NEWER);
     let opened = '';
     win.cep.util = { openURLInDefaultBrowser: (url) => { opened = url; } };
     (await probe(win)).menu('update-now');
     await wait(150);
     click(doc, 'btn-update');
     await wait(60);
-    ok(/releases\/download\/v1\.15\.1\/UmbraContrastChecker-macOS\.zxp$/.test(opened),
+    ok(opened === 'https://github.com/primary-user/umbra-contrast-checker/releases/download/v' +
+        NEWER + '/UmbraContrastChecker-macOS.zxp',
         'Update hands the signed Mac file to the browser', opened);
-    ok(/Downloading 1\.15\.1/.test(txt(doc, 'update-label')), 'and says it is downloading', txt(doc, 'update-label'));
+    ok(txt(doc, 'update-label').indexOf('Downloading ' + NEWER) === 0,
+        'and says it is downloading', txt(doc, 'update-label'));
     ok(host.openedDownloads().length === 0, 'nothing is opened before a verified file arrives');
 
     section('apply failure surfaces to the user');
