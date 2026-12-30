@@ -2299,7 +2299,7 @@ function wcagPing() {
         var doc = activeDoc();
         return toJson({
             ok: true,
-            version: '1.15.1',
+            version: '1.15.2',
             appVersion: (function () { try { return String(app.version); } catch (e) { return '?'; } })(),
             hasDocument: doc !== null,
             // The panel writes its captures here, so it needs a writable path.
@@ -2647,6 +2647,30 @@ function wcagSelection() {
         var fgSkip = [fgItem, fgOwner];
 
         /*
+          A second list, for the automatic walk only.
+
+          Everything selected is the thing being measured, so once the explicit
+          path has declined to use any of it, none of it is the backdrop
+          either. The walk skipped the foreground alone, so selecting two
+          shapes of one graphic found the second sitting behind the first and
+          graded them against each other.
+
+          This must stay separate from fgSkip. shapeBehind() honours the skip
+          list as well, and fgSkip is what the explicit path passes it, so
+          putting the selection in there stopped a text frame selected together
+          with the card beneath it from ever seeing the card.
+        */
+        var walkSkip = [fgItem, fgOwner];
+        for (i = 0; i < items.length; i++) {
+            if (items[i] === fgItem) continue;
+            walkSkip.push(items[i]);
+            try {
+                var selOwner = items[i].parent;
+                if (String(selOwner.typename) === 'CompoundPathItem') walkSkip.push(selOwner);
+            } catch (eSkip) {}
+        }
+
+        /*
           Text is written run by run, so a gradient on its first word no longer
           makes the whole frame unwritable; only text with no solid run at all is.
         */
@@ -2670,10 +2694,31 @@ function wcagSelection() {
         var picked = [];
         var largest = null;
         var largestArea = -1;
+        var oneColourSelection = 0;
         for (i = 0; i < items.length; i++) {
             var other = items[i];
             if (other === fgItem || isTextItem(other)) continue;
             if (fills[i].kind === 'none') continue;
+
+            /*
+              A selected shape the same colour as the foreground is not its
+              background.
+
+              Two shapes of one colour read 1.00:1. That is true and it is
+              useless: no change to either side can act on it, because they are
+              not a pair at all, they are one graphic the user happened to
+              select two pieces of. A teal cross on a black page came back
+              failing at 1.00:1, having compared teal against teal rather than
+              against the page.
+
+              Skipped here and skipped in the walk below, so the search carries
+              on to whatever is actually behind the whole selection.
+            */
+            if (fills[i].kind === 'solid' && fgFill && fgFill.kind === 'solid' &&
+                sameColour(fills[i].rgb, fgFill.rgb)) {
+                oneColourSelection++;
+                continue;
+            }
 
             var choice = selectedCandidate(other);
             if (!choice.bounds) continue;
@@ -2707,7 +2752,7 @@ function wcagSelection() {
             if (own && resolveCandidate(own)) bgCand = own;
             if (!bgCand) {
                 var deadline = nowMs() + SEARCH_BUDGET_MS;
-                var walk = walkBehind(fgOwner, boundsOf(fgItem), fgSkip, deadline);
+                var walk = walkBehind(fgOwner, boundsOf(fgItem), walkSkip, deadline);
                 if (walk.located) {
                     bgCand = walk.pick;
                     searchTimedOut = walk.timedOut && !bgCand;
@@ -2715,7 +2760,7 @@ function wcagSelection() {
                     // Could not place the selection in its container: the old
                     // sweep, on the same budget.
                     var shapes = candidateShapes(doc, deadline);
-                    bgCand = shapeBehind(fgItem, shapes, fgSkip);
+                    bgCand = shapeBehind(fgItem, shapes, walkSkip);
                     searchTimedOut = !!shapes.timedOut && !bgCand;
                 }
             }
@@ -2842,6 +2887,10 @@ function wcagSelection() {
             backdrops: [],
             // The background search ran out of time before finding anything.
             searchTimedOut: searchTimedOut,
+            // How many selected shapes were passed over for sharing the
+            // foreground's colour, so the panel can say why it measured what
+            // it measured rather than the thing under the pointer.
+            oneColourSelection: oneColourSelection,
             // The containers the two colours have in common. Applied once, to
             // both, after everything inside them has been resolved.
             shared: sharedAppearance(fgChain, bgChain)

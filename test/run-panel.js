@@ -2129,6 +2129,29 @@ async function probe(win) {
     ok(doc.getElementById('snapshot-frame').classList.contains('idle'),
         'and the pane collapses again');
 
+    section('two pieces of one graphic are not each other background');
+    /*
+      Reported from a real file: a teal cross drawn as two overlapping shapes,
+      both selected, on a near black page. The panel read 1.00:1 and failed it,
+      because the shape underneath was taken for the shape on top's background.
+
+      Both are the same colour, so that reading can never be acted on. There is
+      no change to either side that improves teal against teal, and the pair is
+      one graphic rather than a foreground and a backdrop. What the user is
+      asking, having selected both, is what the pair sits on.
+    */
+    ({ win, doc, host, errors } = boot());
+    host.setScenario('oneColourPair');
+    await wait(1000);
+    ok(txt(doc, 'ratio') !== '1.00',
+        'the pair is not graded against itself', txt(doc, 'ratio'));
+    ok(parseFloat(txt(doc, 'ratio')) > 10,
+        'it is graded against the page behind it instead', txt(doc, 'ratio'));
+    ok(!doc.getElementById('notice').hidden &&
+       /same colour/i.test(doc.getElementById('notice').textContent),
+        'and the panel says why it measured something else',
+        doc.getElementById('notice').textContent);
+
     section('the panel menu replaces the gear');
     ({ win, doc, host, errors } = boot());
     await wait(120);

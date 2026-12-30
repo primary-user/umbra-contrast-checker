@@ -775,6 +775,68 @@ const PAGE = () => rect([0, 1000, 1000, 0], rgbColour(250, 250, 250), { name: 'p
     ok(pk.background && pk.background.label === 'page',
         'a shape cropped by a mask only counts where the mask shows it', JSON.stringify(pk.background));
 
+    /*
+      Two pieces of one graphic, selected together, on a dark page.
+
+      Reported from a real file: a teal cross drawn as two overlapping shapes.
+      Both selected, the panel read 1.00:1 and failed it, having used the shape
+      underneath as the shape on top's background. Same colour, so no change to
+      either side can act on that reading, and the pair is one graphic rather
+      than a foreground and a backdrop. Having selected both, what the user is
+      asking is what the pair sits on.
+    */
+    const darkPage = rect([0, 1000, 1000, 0], rgbColour(17, 17, 17), { name: 'dark page' });
+    const barV = rect([480, 800, 520, 200], TEAL(), { name: 'bar' });
+    const barH = rect([300, 540, 700, 460], TEAL(), { name: 'crossbar' });
+    const px = read(makeDoc([darkPage, barV, barH], [barH, barV]));
+    ok(px.background && px.background.label === 'dark page',
+        'two selected shapes of one colour are measured against the page, not against each other',
+        JSON.stringify(px.background));
+    ok(px.oneColourSelection > 0,
+        'and the panel is told one was passed over, so it can say why', String(px.oneColourSelection));
+
+    /*
+      The same bug where the lower shape fully covers the upper one.
+
+      Skipping it in the explicit path is not enough here. The walk would find
+      it a moment later, because it covers the foreground completely and so
+      passes every coverage test the walk applies. Only excluding the whole
+      selection from the walk stops it.
+    */
+    const tealPanel = rect([100, 900, 900, 100], TEAL(), { name: 'teal panel' });
+    const tealChip = rect([400, 600, 600, 400], TEAL(), { name: 'teal chip' });
+    const pw = read(makeDoc([darkPage, tealPanel, tealChip], [tealChip, tealPanel]));
+    ok(pw.background && pw.background.label === 'dark page',
+        'a selected shape that covers the foreground is still skipped when it shares its colour',
+        JSON.stringify(pw.background));
+
+    /*
+      The rule this settles on: what you select is the thing being measured,
+      and the backdrop is what sits behind all of it, UNLESS one selected shape
+      genuinely sits behind another and covers it. That second case is the card
+      a designer selects along with what is on top of it, and it still wins.
+    */
+    const panel = rect([100, 900, 900, 100], TEAL(), { name: 'teal panel' });
+    const chip = rect([400, 600, 600, 400], RED(), { name: 'red chip' });
+    const py = read(makeDoc([darkPage, panel, chip], [chip, panel]));
+    ok(py.background && py.background.label === 'teal panel',
+        'a selected shape that covers another is still its background, text or not',
+        JSON.stringify(py.background));
+    ok(!py.oneColourSelection,
+        'with nothing passed over for colour', String(py.oneColourSelection));
+
+    /*
+      Two shapes that merely cross, different colours, now read against the
+      page rather than against each other. That is a deliberate change: neither
+      is behind the other in any meaningful sense, and the old answer depended
+      on which one happened to be picked as the foreground.
+    */
+    const barRed = rect([300, 540, 700, 460], RED(), { name: 'red crossbar' });
+    const pz = read(makeDoc([darkPage, barV, barRed], [barRed, barV]));
+    ok(pz.background && pz.background.label === 'dark page',
+        'two shapes that only cross are measured against the page, not each other',
+        JSON.stringify(pz.background));
+
     // Selecting the text and the card counts even when the frame is bigger
     const card2 = rect([120, 560, 380, 440], TEAL(), { name: 'chosen card' });
     const frame2 = areaText([100, 600, 400, 400], [{ text: 'Chosen', fill: WHITE() }], null);
@@ -951,6 +1013,37 @@ section('the eyedropper helpers agree on where the pointer is');
   would still report success. The checks that matter most were the only ones
   that could not fail the build.
 */
+// ---------------------------------------------------------------------------
+section('nothing selected is ever taken for the backdrop');
+/*
+  Source level, because the logic lives inside wcagSelection and cannot be
+  lifted out on its own. Both halves of the fix have to stay.
+
+  A teal cross drawn as two overlapping shapes, both selected, read 1.00:1 and
+  failed, because the shape underneath was used as the shape on top's
+  background. Same colour, so no change to either side can act on it, and the
+  pair is one graphic rather than a foreground and a backdrop.
+*/
+const { sameColour } = lift(['sameColour']);
+ok(sameColour([165, 215, 217], [165, 215, 217]), 'sameColour spots an exact match');
+ok(sameColour([165, 215, 217], [166, 214, 218]), 'and a rounding difference');
+ok(!sameColour([165, 215, 217], [17, 17, 17]), 'but not two real colours');
+
+ok(/oneColourSelection\+\+;/.test(HOST),
+    'a selected shape sharing the foreground colour is passed over, not used as its background');
+ok(/oneColourSelection: oneColourSelection/.test(HOST),
+    'and the panel is told, so it can say why it measured something else');
+
+/*
+  The second half. Passing over the shape is not enough on its own: the walk
+  would simply find it again, because it only ever skipped the foreground.
+*/
+const skipBlock = (HOST.match(/var walkSkip = \[fgItem, fgOwner\];[\s\S]*?\n        \}\n/) || [''])[0];
+ok(/for \(i = 0; i < items\.length; i\+\+\)/.test(skipBlock) && /walkSkip\.push\(items\[i\]\)/.test(skipBlock),
+    'every selected item joins the walk skip list, so the walk looks behind the whole selection');
+ok(/selOwner[\s\S]{0,80}walkSkip\.push\(selOwner\)/.test(skipBlock),
+    'including the compound path a selected subpath belongs to');
+
 console.log('\n' + pass + ' passed, ' + fail + ' failed');
 if (fail) {
     console.log('\nFailures:');

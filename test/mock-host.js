@@ -207,6 +207,32 @@ function makeHost() {
             selection: { ok: false, error: 'Illustrator did not respond in time.' }
         },
 
+        /*
+          Two pieces of one graphic, selected together, on a dark page.
+
+          A teal cross drawn as two overlapping shapes. Both are the same
+          colour, so neither is the other's background: against each other they
+          read 1.00:1, which no change can act on. The host passes over the
+          second and measures what the pair actually sits on, and says it did.
+        */
+        oneColourPair: {
+            signature: 'onecolour',
+            selection: {
+                ok: true, selectionCount: 2, autoBackground: true, oneColourSelection: 1,
+                foreground: {
+                    token: 'c1', tokens: ['c1'], label: 'Path', kind: 'solid',
+                    rgb: [165, 215, 217], alpha: 1, blend: 'normal',
+                    isText: false, sizeClass: 'graphic'
+                },
+                background: {
+                    token: 'c3', tokens: ['c3'], label: 'Page', kind: 'solid',
+                    rgb: [17, 17, 17], alpha: 1, alphaOverBackground: 1,
+                    blend: 'normal', blendOverBackground: 'normal'
+                },
+                backdrops: [], shared: { alpha: 1, blend: 'normal', name: '', kind: '' }
+            }
+        },
+
         // The background search ran out of budget before finding anything.
         searchTimedOut: {
             signature: 'timedout',
@@ -494,7 +520,7 @@ function makeHost() {
       the manifest, so a release bump that forgets this file fails loudly
       instead of quietly making the update tests meaningless.
     */
-    var VERSION = '1.15.1';
+    var VERSION = '1.15.2';
 
     // What GitHub says the latest release is. The current version by default,
     // so nothing offers an update unless a test asks for one.

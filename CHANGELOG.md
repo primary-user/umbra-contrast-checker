@@ -1,5 +1,38 @@
 # Changelog
 
+## 1.15.2
+
+**Two shapes of one graphic were graded against each other.** Select a teal
+cross drawn as two overlapping shapes, on a black page, and Umbra read 1.00:1
+and failed it. It had taken the shape underneath as the shape on top's
+background.
+
+The reading was true and useless. Teal against teal is 1.00:1, and no change to
+either side improves it, because they are not a foreground and a backdrop. They
+are one graphic you happened to select two pieces of. Meanwhile the thing you
+wanted to know, whether that teal reads on a black page, was never measured.
+
+Two things were wrong, and both had to change. A selected shape sharing the
+foreground's colour is no longer offered as its background. And the automatic
+search now skips everything in the selection, not just the foreground, so it
+carries on past the rest of the graphic to whatever the graphic is sitting on.
+Skipping it in the first place alone was not enough, because the search found
+it again a moment later.
+
+The rule it settles on: **what you select is the thing being measured, and the
+backdrop is what sits behind all of it.** The one exception is a selected shape
+that genuinely covers another, which is the card you select along with what is
+on top of it. That still wins, and selecting text with its card is unchanged.
+
+One deliberate change of behaviour falls out of this. Two shapes of different
+colours that merely cross are now measured against the page rather than against
+each other. Neither is behind the other in any meaningful sense, and the old
+answer depended on which one happened to be chosen as the foreground.
+
+When a shape is passed over for sharing the foreground's colour, the panel says
+so, rather than quietly measuring something other than what is under the
+pointer.
+
 ## 1.15.1
 
 Two fixes in the panel and four in the update check. Nothing in the measuring

@@ -937,6 +937,20 @@
                   'Sample them with the eyedropper.');
         }
 
+        /*
+          Say when the selection was treated as one graphic.
+
+          Otherwise the panel silently measures something other than the thing
+          under the pointer, which is the same sin as measuring something it
+          never read. The number is right; the user has to be able to see why.
+        */
+        if (p.oneColourSelection > 0 && !state.pickBg) {
+            notes.push(p.oneColourSelection === 1
+                ? 'Another selected shape is the same colour, so Umbra measured the selection against what is behind it.'
+                : p.oneColourSelection + ' other selected shapes are the same colour, so Umbra measured the ' +
+                  'selection against what is behind it.');
+        }
+
         // Gradients and patterns are handled earlier by showBlank(); by the time
         // we get here both colours are readable or sampled.
         if (!p.background && !state.pickBg) {
