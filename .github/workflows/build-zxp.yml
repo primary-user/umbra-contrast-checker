@@ -1,0 +1,88 @@
+name: build a signed zxp
+
+# Builds one signed .zxp on whichever runner the caller names.
+#
+# The release workflow calls this once per platform. It sits in its own file so
+# the signing steps exist in one place instead of being copied for each runner,
+# which matters because the macOS build now has a second runner behind it.
+
+on:
+  workflow_call:
+    inputs:
+      platform:
+        description: 'macOS or Windows. Names the .zxp that goes inside the artifact.'
+        required: true
+        type: string
+      os:
+        description: 'The GitHub runner label to build on.'
+        required: true
+        type: string
+      artifact:
+        description: 'The artifact name. The release workflow collects every artifact whose name starts with zxp.'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  zxp:
+    name: ${{ inputs.os }}
+    runs-on: ${{ inputs.os }}
+
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      # Git on Windows converts line endings on checkout, which breaks the shell
+      # scripts and changes the files inside the .zxp. .gitattributes already
+      # asks for LF everywhere. This makes sure.
+      - name: Keep line endings as committed
+        if: runner.os == 'Windows'
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+
+      # Adobe ships ZXPSignCmd as an Intel binary. An Apple silicon runner has
+      # to run it through Rosetta. An Intel runner runs it natively, so the
+      # test below installs nothing there.
+      - name: Install Rosetta
+        if: runner.os == 'macOS'
+        run: |
+          if [ "$(uname -m)" = "arm64" ] && ! arch -x86_64 /usr/bin/true 2>/dev/null; then
+            sudo softwareupdate --install-rosetta --agree-to-license
+          fi
+
+      - name: Fetch Adobe's signing tool
+        run: bash tools/get-zxpsigncmd.sh
+
+      - name: Build and sign
+        env:
+          UMBRA_CERT_P12: ${{ secrets.UMBRA_CERT_P12 }}
+          UMBRA_CERT_PASSWORD: ${{ secrets.UMBRA_CERT_PASSWORD }}
+          UMBRA_ZXP: dist/UmbraContrastChecker-${{ inputs.platform }}.zxp
+        run: |
+          # A certificate of your own, if one is saved in the repository's
+          # secrets. Without one, package.sh signs with a throwaway certificate.
+          if [ -n "$UMBRA_CERT_P12" ]; then
+            node -e "require('fs').writeFileSync(process.argv[1], Buffer.from(process.env.UMBRA_CERT_P12, 'base64'))" ../release-cert.p12
+            UMBRA_CERT="$(cd .. && pwd)/release-cert.p12"
+            export UMBRA_CERT
+          fi
+          bash tools/package.sh
+
+      - name: Remove the certificate
+        if: always()
+        run: rm -f ../release-cert.p12
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ inputs.artifact }}
+          path: dist/UmbraContrastChecker-${{ inputs.platform }}.zxp
+          if-no-files-found: error
+          retention-days: 7

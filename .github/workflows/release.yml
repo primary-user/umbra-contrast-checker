@@ -6,11 +6,15 @@ name: release
 # version CSXS/manifest.xml says. Pushing a tag such as v1.12.0 does the same,
 # and the tag has to match the manifest.
 #
-# The five test suites run first, and nothing is built if one fails. The macOS
+# The six test suites run first, and nothing is built if one fails. The macOS
 # .zxp is built on a Mac and the Windows one on Windows, because Adobe's
 # guidance is to sign on the platform the file will be installed on. Both are
 # attached under fixed names, so the download links in the README always point
 # at the newest release.
+#
+# If GitHub never starts the Apple silicon runner, the macOS build runs again on
+# an Intel Mac and the release publishes from whichever of the two produced a
+# file. See the note above build-macos-intel for why that is here.
 
 on:
   workflow_dispatch:
@@ -74,79 +78,60 @@ jobs:
     name: Tests
     uses: ./.github/workflows/test.yml
 
-  build:
-    name: Build for ${{ matrix.platform }}
+  build-macos:
+    name: Build for macOS
     needs: [check, tests]
-    runs-on: ${{ matrix.os }}
+    uses: ./.github/workflows/build-zxp.yml
+    with:
+      platform: macOS
+      os: macos-latest
+      artifact: zxp-macOS
+    secrets: inherit
 
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: macOS
-            os: macos-latest
-          - platform: Windows
-            os: windows-latest
+  build-windows:
+    name: Build for Windows
+    needs: [check, tests]
+    uses: ./.github/workflows/build-zxp.yml
+    with:
+      platform: Windows
+      os: windows-latest
+      artifact: zxp-Windows
+    secrets: inherit
 
-    defaults:
-      run:
-        shell: bash
-
-    steps:
-      # Git on Windows converts line endings on checkout, which breaks the shell
-      # scripts and changes the files inside the .zxp. .gitattributes already
-      # asks for LF everywhere. This makes sure.
-      - name: Keep line endings as committed
-        if: runner.os == 'Windows'
-        run: git config --global core.autocrlf false
-
-      - uses: actions/checkout@v5
-
-      - uses: actions/setup-node@v5
-        with:
-          node-version: '22'
-
-      # Adobe ships ZXPSignCmd for Intel Macs only. GitHub's Macs are Apple
-      # silicon, which runs it through Rosetta.
-      - name: Install Rosetta
-        if: runner.os == 'macOS'
-        run: |
-          if [ "$(uname -m)" = "arm64" ] && ! arch -x86_64 /usr/bin/true 2>/dev/null; then
-            sudo softwareupdate --install-rosetta --agree-to-license
-          fi
-
-      - name: Fetch Adobe's signing tool
-        run: bash tools/get-zxpsigncmd.sh
-
-      - name: Build and sign
-        env:
-          UMBRA_CERT_P12: ${{ secrets.UMBRA_CERT_P12 }}
-          UMBRA_CERT_PASSWORD: ${{ secrets.UMBRA_CERT_PASSWORD }}
-          UMBRA_ZXP: dist/UmbraContrastChecker-${{ matrix.platform }}.zxp
-        run: |
-          # A certificate of your own, if one is saved in the repository's
-          # secrets. Without one, package.sh signs with a throwaway certificate.
-          if [ -n "$UMBRA_CERT_P12" ]; then
-            node -e "require('fs').writeFileSync(process.argv[1], Buffer.from(process.env.UMBRA_CERT_P12, 'base64'))" ../release-cert.p12
-            UMBRA_CERT="$(cd .. && pwd)/release-cert.p12"
-            export UMBRA_CERT
-          fi
-          bash tools/package.sh
-
-      - name: Remove the certificate
-        if: always()
-        run: rm -f ../release-cert.p12
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: zxp-${{ matrix.platform }}
-          path: dist/UmbraContrastChecker-${{ matrix.platform }}.zxp
-          if-no-files-found: error
-          retention-days: 7
+  # GitHub runs short of Apple silicon runners often enough to stall a release.
+  # On 30 December 2026 the macOS job waited fifteen minutes, ran not one step,
+  # and was cancelled with "the job was not acquired by Runner of type hosted",
+  # so v1.15.2 never published even though all six suites had passed.
+  #
+  # This is the second attempt, on the Intel pool, which is far less contended.
+  # It starts only when the Apple silicon build failed or was cancelled, so a
+  # normal release is still signed on Apple silicon and this costs nothing. The
+  # .zxp holds no compiled code, and ZXPSignCmd is itself an Intel binary that
+  # Apple silicon runs under Rosetta, so the two runners sign the same bytes.
+  #
+  # GitHub retires its last Intel image in August 2027. After that this job will
+  # fail to find a runner, which is the right outcome, because it only ever runs
+  # when the release has already failed once. Drop it then.
+  build-macos-intel:
+    name: Build for macOS (Intel, second attempt)
+    needs: [check, tests, build-macos]
+    if: always() && (needs.build-macos.result == 'failure' || needs.build-macos.result == 'cancelled')
+    uses: ./.github/workflows/build-zxp.yml
+    with:
+      platform: macOS
+      os: macos-15-intel
+      artifact: zxp-macOS-intel
+    secrets: inherit
 
   publish:
     name: Publish the release
-    needs: [check, build]
+    needs: [check, build-macos, build-macos-intel, build-windows]
+    if: >-
+      always() &&
+      needs.check.result == 'success' &&
+      needs.build-windows.result == 'success' &&
+      (needs.build-macos.result == 'success' ||
+       needs.build-macos-intel.result == 'success')
     runs-on: ubuntu-latest
     permissions:
       contents: write
